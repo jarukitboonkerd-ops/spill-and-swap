@@ -1,8 +1,9 @@
-import { createGameAudio } from './game-audio.mjs?v=lobby-invitation';
+import { createGameAudio } from './game-audio.mjs?v=demo-table';
 
 const $ = (id) => document.getElementById(id);
 const audio = createGameAudio();
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const dealDuration = 1200;
 let code = location.pathname.match(/^\/room\/([0-9a-f]{16})$/)?.[1];
 let storageKey = 'friends:' + code;
 let roomPath = '/api/rooms/' + code;
@@ -99,6 +100,7 @@ function updateClock() {
   $('question').hidden = lead > 0;
   $('answer-form').hidden = lead > 0 || state.hasSubmitted;
   $('answer-status').hidden = lead > 0;
+  $('answer-seals').hidden = lead > 0 || !state.submissionRoster?.length;
   audio.setScene(remaining > 0 ? 'answering' : undefined);
   if (lead && state.roundId === 1) audio.countdown(state.roundId, lead);
   else audio.tick(state.roundId, Math.ceil(remaining));
@@ -111,6 +113,7 @@ function renderModes(next, id, canSelect) {
   list.dataset.key = key;
   const visibleModes = next.modes.filter(({id: mode}) => {
     if (id === 'lobby-modes') return true;
+    if (!next.unlockedModes.length && mode === 'basic') return false;
     return next.unlockedModes.includes(mode) === (id === 'mode-options');
   });
   list.replaceChildren(...visibleModes.map(({ id: mode, label, example }) => {
@@ -185,39 +188,83 @@ function answerEnvelope(answer, index, swapRound) {
   return item;
 }
 
-function playEnvelopeDeal(roundId, submittedCount) {
+function renderSealRoster(list, roster = []) {
+  const key = JSON.stringify(roster);
+  if (list.dataset.key === key) return;
+  list.dataset.key = key;
+  list.replaceChildren(...roster.map(({ name, sealed }) => {
+    const item = document.createElement('li');
+    const label = document.createElement('span');
+    const status = document.createElement('small');
+    item.dataset.sealed = String(sealed);
+    label.textContent = name;
+    status.textContent = sealed ? 'ปิดซองแล้ว' : list.id === 'deal-seals' ? 'ไม่ได้ส่ง' : 'กำลังตอบ';
+    item.append(label, status);
+    return item;
+  }));
+}
+
+function playEnvelopeDeal(next, startAt) {
   const scene = $('mail-shuffle');
   const revealed = $('revealed');
-  const spreads = [-32, 32, -22, 22, -13, 13];
-  const count = reduceMotion.matches ? 1 : Math.min(submittedCount, spreads.length);
-  const envelopes = spreads.slice(0, count).map((spread, index) => {
-    const envelope = document.createElement('div');
-    envelope.className = 'mail mail-envelope mail-shuffle-piece';
-    envelope.style.setProperty('--spread', `${spread}%`);
-    envelope.style.setProperty('--turn', `${spread / 2}deg`);
-    envelope.style.setProperty('--stack-offset', `${index * 2}px`);
-    for (const part of ['mail-flap', 'mail-pocket', 'mail-seal']) {
-      const span = document.createElement('span');
-      span.className = part;
-      envelope.append(span);
-    }
-    return envelope;
-  });
-  scene.replaceChildren(...envelopes);
-  scene.hidden = false;
+  const roster = $('deal-seals');
+  const answers = $('answers');
+  const status = $('deal-status');
+  const isCurrent = () => state?.phase === 'revealed' && state.roundId === next.roundId;
   revealed.classList.add('is-dealing');
-  $('deal-status').textContent = 'กำลังสับซอง';
+  renderSealRoster(roster, next.submissionRoster);
+  roster.hidden = !roster.childElementCount;
+  status.textContent = 'เตรียมซองที่ปิดแล้ว';
 
-  const animations = scene.getAnimations?.({ subtree: true }) ?? [];
-  void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
-    if (state?.phase !== 'revealed' || state.roundId !== roundId) return;
-    revealed.classList.remove('is-dealing');
-    $('answers').classList.add('just-arrived');
-    scene.hidden = true;
-    scene.replaceChildren();
-    $('deal-status').textContent = 'ได้รับซองแล้ว';
-    if (!document.hidden) audio.reveal();
-  });
+  setTimeout(() => {
+    if (!isCurrent()) return;
+    const elapsed = Math.max(0, performance.now() - startAt);
+    const reducedMotion = reduceMotion.matches;
+    const spreads = [-32, 32, -22, 22, -13, 13];
+    const count = reducedMotion ? 1 : next.submittedCount;
+    scene.hidden = false;
+    const stage = scene.getBoundingClientRect();
+    const sources = [...roster.querySelectorAll('[data-sealed="true"]')].map(item =>
+      item.firstElementChild.getBoundingClientRect());
+    roster.classList.add('seals-gathering');
+    status.textContent = 'กำลังสับซอง';
+    scene.style.setProperty('--deal-elapsed', `${reducedMotion ? 0 : elapsed}ms`);
+    const envelopes = Array.from({ length: count + Number(next.answers.length > 0 && !reducedMotion) }, (_, index) => {
+      const spread = spreads[index % spreads.length];
+      const source = sources[index];
+      const envelope = document.createElement('div');
+      envelope.className = 'mail mail-envelope mail-shuffle-piece';
+      envelope.classList.toggle('mail-dealt-piece', index === count);
+      envelope.style.setProperty('--spread', `${spread}%`);
+      envelope.style.setProperty('--turn', `${spread / 2}deg`);
+      envelope.style.setProperty('--stack-offset', `${index * 2}px`);
+      if (source) {
+        envelope.style.setProperty('--source-x', `${source.x + source.width / 2 - stage.x - stage.width / 2}px`);
+        envelope.style.setProperty('--source-y', `${source.y - 12 - stage.y - stage.height / 2}px`);
+      }
+      for (const part of ['mail-flap', 'mail-pocket', 'mail-seal']) {
+        const span = document.createElement('span');
+        span.className = part;
+        envelope.append(span);
+      }
+      return envelope;
+    });
+    if (elapsed < dealDuration) {
+      scene.replaceChildren(...envelopes);
+      audio.shuffle(code + ':' + next.roundId, { elapsedMs: elapsed, reducedMotion });
+    }
+    const animations = scene.getAnimations?.({ subtree: true }) ?? [];
+    void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+      if (!isCurrent()) return;
+      revealed.classList.remove('is-dealing');
+      answers.classList.add('just-arrived');
+      roster.hidden = true;
+      roster.classList.remove('seals-gathering');
+      scene.hidden = true;
+      scene.replaceChildren();
+      status.textContent = next.answers.length ? 'ได้รับซองแล้ว' : 'แจกซองเสร็จแล้ว';
+    });
+  }, Math.max(0, startAt - performance.now()));
 }
 
 function render(next) {
@@ -237,11 +284,13 @@ function render(next) {
   if (next.phase === 'lobby') {
     if (previous?.phase !== 'lobby') {
       $('guide-open-text').textContent = next.swapRound
-        ? 'อ่านซองที่ได้รับให้วงฟัง แล้วลองเดาว่าใครเขียน'
+        ? 'เกมสับแล้วแจกซองให้คนละใบ ผลัดกันอ่านคำตอบออกเสียงแล้วลองเดาว่าใครเขียน เกมเก็บชื่อไว้เป็นความลับ'
         : 'อ่านคำตอบของวงโดยซ่อนชื่อคนเขียน';
       const invite = location.origin + '/room/' + code;
       $('lobby-title').textContent = next.isHost ? 'รอเพื่อนเข้าห้อง' : 'เข้าห้องแล้ว';
-      $('invite-panel').open = next.isHost;
+      $('invite-toggle').hidden = next.isHost;
+      $('invite-toggle').setAttribute('aria-expanded', 'false');
+      $('invite-panel').hidden = !next.isHost;
       $('invite').value = invite;
       void drawInviteQr(invite, next.isHost && openingInvite);
       if (openingInvite || previous == null) $('lobby-title').focus({ preventScroll: true });
@@ -283,7 +332,7 @@ function render(next) {
       $('lobby-ready').setAttribute('aria-pressed', String(next.isReady));
     }
     $('guest-wait-status').textContent = usesReady ? 'รอทุกคนพร้อม' : 'รอโฮสต์เริ่มเกม';
-    $('guest-wait').hidden = next.isHost;
+    $('guest-wait-status').hidden = next.isHost;
     renderModes(next, 'lobby-modes', false);
   } else if (next.phase === 'answering') {
     if (previous?.roundId !== next.roundId) {
@@ -295,6 +344,7 @@ function render(next) {
     opensAt = performance.now() + ((next.answerStartsAt ?? next.deadline - 60_000) - next.serverNow);
     $('question').textContent = next.question;
     $('sent').hidden = !next.hasSubmitted;
+    renderSealRoster($('answer-seals'), next.submissionRoster);
     updateClock();
     const waiting = next.playerCount - next.submittedCount;
     const progress = next.hasSubmitted
@@ -308,13 +358,17 @@ function render(next) {
       $('answers').classList.toggle('is-swap', Boolean(next.swapRound));
       const arrived = previous?.phase === 'answering' && previous.roundId === next.roundId &&
         !document.hidden && !suppressRevealAnimation;
-      const dealing = arrived && next.swapRound && next.answers.length > 0;
+      const startAt = performance.now() + ((next.dealStartsAt ?? next.serverNow) - next.serverNow);
+      const canPlay = next.dealStartsAt == null ? arrived : !document.hidden && performance.now() - startAt < dealDuration;
+      const dealing = canPlay && next.swapRound && next.submittedCount > 0;
       $('revealed').classList.remove('is-dealing');
       $('mail-shuffle').hidden = true;
+      $('deal-seals').hidden = true;
+      $('deal-seals').classList.remove('seals-gathering');
       $('deal-status').textContent = '';
       $('answers').classList.toggle('just-arrived', arrived && !dealing);
       $('answers').replaceChildren(...next.answers.map((answer, index) => answerEnvelope(answer, index, next.swapRound)));
-      if (dealing) playEnvelopeDeal(next.roundId, next.submittedCount);
+      if (dealing) playEnvelopeDeal(next, startAt);
       $('empty').textContent = next.swapRound
         ? 'ข้อนี้ไม่มีซองส่งมาถึงคุณ ฟังเพื่อนอ่านแล้วค่อยไปต่อได้เลย'
         : 'รอบนี้ไม่มีคำตอบที่ส่งทัน';
@@ -329,7 +383,11 @@ function render(next) {
     if ($('ready-status').textContent !== readyStatus) $('ready-status').textContent = readyStatus;
     suppressRevealAnimation = false;
   } else {
-    $('mode-instructions').textContent = next.isHost ? 'เลือกโหมดให้ทั้งวง' : 'รอคนสร้างห้องเลือกโหมด';
+    const complete = next.unlockedModes.length === 0;
+    $('modes-title').textContent = complete ? 'จบตัวทดลองแล้ว' : 'เลือกโหมดถัดไป';
+    $('mode-instructions').textContent = complete ? 'เล่นครบ 3 ข้อแล้ว โหมดอื่น ๆ ยังล็อกอยู่ในตัวทดลอง'
+      : next.isHost ? 'เลือกโหมดให้ทั้งวง' : 'รอคนสร้างห้องเลือกโหมด';
+    $('mode-options').hidden = complete;
     renderModes(next, 'mode-options', next.isHost);
     renderModes(next, 'locked-modes', false);
   }
@@ -446,6 +504,11 @@ $('host-name-form').onsubmit = event => {
 };
 
 $('guide-launch').onclick = () => $('game-guide').showModal();
+$('invite-toggle').onclick = () => {
+  const panel = $('invite-panel');
+  panel.hidden = !panel.hidden;
+  $('invite-toggle').setAttribute('aria-expanded', String(!panel.hidden));
+};
 
 $('join-form').onsubmit = event => {
   event.preventDefault();

@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#191728">
   <title>Spill and Swap</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+Thai:wght@600;700&amp;family=Poiret+One&amp;display=swap">
-  <link rel="stylesheet" href="/styles.css?v=paper-room">
-  <script type="module" src="/app.js?v=paper-room"></script>
+  <link rel="stylesheet" href="/styles.css?v=demo-table">
+  <script type="module" src="/app.js?v=demo-table"></script>
 </head>
 <body>
   <main>
@@ -43,7 +43,7 @@
     <section id="join-screen" hidden>
       <h1>เข้าห้อง</h1>
       <form id="join-form">
-        <label for="nickname">ชื่อเล่นของคุณ</label>
+        <label for="nickname" lang="en">Nickname</label>
         <input id="nickname" name="nickname" maxlength="40" placeholder="พิมพ์ชื่อเล่น" autocomplete="nickname" required>
         <button id="join" class="lobby-primary" type="submit">เข้าห้อง</button>
       </form>
@@ -56,15 +56,9 @@
         <p id="lobby-ready-count" role="status"></p>
         <button id="lobby-ready" class="lobby-primary" type="button" aria-pressed="false">พร้อม</button>
       </div>
-      <div id="guest-wait" hidden>
-        <p id="guest-wait-status">รอโฮสต์เริ่มเกม</p>
-        <div class="spill-mail" aria-hidden="true">
-          <span class="spill-lining"></span><span class="spill-fold"></span>
-          <span class="spill-front"></span><span class="round-seal"></span>
-        </div>
-      </div>
-      <details id="invite-panel">
-        <summary>ชวนเพื่อน</summary>
+      <p id="guest-wait-status" hidden>รอโฮสต์เริ่มเกม</p>
+      <button id="invite-toggle" class="secondary" type="button" aria-controls="invite-panel" aria-expanded="false" hidden>ชวนเพื่อน</button>
+      <div id="invite-panel" hidden>
         <div id="invite-envelope" class="spill-stage" hidden>
           <div class="spill-mail is-open">
             <div class="spill-lining" aria-hidden="true"></div>
@@ -83,7 +77,7 @@
           <input id="invite" readonly>
           <button id="copy" class="secondary">คัดลอก</button>
         </div>
-      </details>
+      </div>
       <button id="start" class="lobby-primary">เริ่มเกม <span aria-hidden="true">→</span></button>
       <details><summary>โหมดเกม</summary><ul class="mode-list" id="lobby-modes"></ul></details>
     </section>
@@ -110,11 +104,13 @@
         <p id="sent" hidden>ส่งคำตอบแล้ว</p>
         <p id="progress"></p>
       </div>
+      <ul id="answer-seals" class="seal-roster" aria-label="สถานะปิดซองของผู้เล่น" hidden></ul>
     </section>
     <section id="revealed" hidden>
       <h1 id="result-question"></h1>
       <div id="answer-delivery">
         <ol id="answers" aria-label="ซองคำตอบนิรนาม"></ol>
+        <ul id="deal-seals" class="seal-roster" aria-label="ซองพร้อมสับ" hidden></ul>
         <div id="mail-shuffle" aria-hidden="true" hidden></div>
       </div>
       <span id="deal-status" class="sr-only" role="status"></span>
@@ -129,10 +125,11 @@
       </div>
     </section>
     <section id="modes" hidden>
-      <h1>เลือกโหมดถัดไป</h1>
+      <h1 id="modes-title">จบตัวทดลองแล้ว</h1>
       <p id="mode-instructions"></p>
       <ul class="mode-list" id="mode-options"></ul>
-      <details><summary>โหมดที่ยังล็อก</summary><ul class="mode-list" id="locked-modes"></ul></details>
+      <h2 id="locked-modes-title">โหมดอื่น ๆ</h2>
+      <ul class="mode-list" id="locked-modes" aria-labelledby="locked-modes-title"></ul>
     </section>
     <p id="notice" role="status" aria-live="polite" hidden></p>
     <dialog id="host-name-dialog" aria-labelledby="host-name-title">
@@ -141,7 +138,7 @@
         <button id="close-host-name" type="button" aria-label="ปิดหน้าตั้งชื่อ">×</button>
       </div>
       <form id="host-name-form">
-        <label for="host-nickname">ชื่อเล่นของคุณ</label>
+        <label for="host-nickname" lang="en">Nickname</label>
         <input id="host-nickname" name="nickname" maxlength="40" placeholder="พิมพ์ชื่อเล่น" autocomplete="nickname" required autofocus>
         <p id="host-name-error" role="status" hidden></p>
         <button id="confirm-create" class="lobby-primary" type="submit">สร้างห้อง</button>
@@ -152,10 +149,11 @@
         <h2 id="guide-title">วิธีเล่น</h2>
         <form method="dialog"><button type="submit" aria-label="ปิดวิธีเล่น">×</button></form>
       </div>
+      <p class="guide-summary">เกมทายใจเพื่อน 3 ข้อ ทุกคนเขียนคำตอบ แล้วสลับซองมาอ่านให้วงฟัง</p>
       <ol class="guide-steps">
-        <li><i class="guide-write" aria-hidden="true"></i><div><strong>เขียนคำตอบ</strong><p>ทุกคนตอบคำถามเดียวกันบนมือถือ</p></div></li>
-        <li><i class="guide-open" aria-hidden="true"></i><div><strong>เปิดซอง</strong><p id="guide-open-text">อ่านซองที่ได้รับให้วงฟัง แล้วลองเดาว่าใครเขียน</p></div></li>
-        <li><i class="guide-ready" aria-hidden="true"></i><div><strong>คุยแล้วกดพร้อม</strong><p>พอพร้อมครบ เกมจะไปข้อถัดไป</p></div></li>
+        <li><i class="guide-write" aria-hidden="true"></i><div><strong>ตอบโจทย์เดียวกัน</strong><p>เช่น “ชอบสีอะไรที่สุด?” พิมพ์ “สีเขียว” แล้วกดส่งเพื่อปิดซอง</p></div></li>
+        <li><i class="guide-open" aria-hidden="true"></i><div><strong>สลับซองแล้วอ่าน</strong><p id="guide-open-text">เกมแจกซองของเพื่อนให้คนละใบ ผลัดกันอ่านคำตอบออกเสียงแล้วลองเดาว่าใครเขียน เกมเก็บชื่อไว้เป็นความลับ</p></div></li>
+        <li><i class="guide-ready" aria-hidden="true"></i><div><strong>คุยแล้วกดพร้อม</strong><p>พอพร้อมครบจะไปข้อถัดไป เล่นครบ 3 ข้อก็จบตัวทดลอง</p></div></li>
       </ol>
     </dialog>
   </main>

@@ -20,6 +20,62 @@ const tracks = {
   ] },
 };
 
+const paperShuffle = {
+  duration: 1.2,
+  strokes: [
+    // Loose envelopes gather into a stack.
+    [0.014, 0.150, 0.025, 0.35, 2600],
+    [0.120, 0.138, 0.017, 0.29, 2150],
+    [0.240, 0.083, 0.007, 0.37, 1950],
+    // Overlapping strokes as the envelopes slide past one another.
+    [0.328, 0.175, 0.035, 0.39, 2800],
+    [0.411, 0.160, 0.021, 0.37, 2200],
+    [0.502, 0.148, 0.014, 0.46, 2500],
+    [0.598, 0.147, 0.038, 0.33, 2000],
+    [0.696, 0.151, 0.019, 0.40, 2650],
+    // One envelope slides out and settles.
+    [0.835, 0.222, 0.031, 0.35, 2240],
+    [1.036, 0.128, 0.004, 0.32, 1280],
+  ],
+};
+
+const softPaperShuffle = {
+  duration: 0.34,
+  strokes: [
+    [0.010, 0.102, 0.018, 0.21, 2080],
+    [0.091, 0.123, 0.019, 0.24, 1870],
+    [0.203, 0.115, 0.010, 0.20, 1440],
+  ],
+};
+
+function makePaperShuffle(context, { duration, strokes }) {
+  const { sampleRate } = context;
+  const buffer = context.createBuffer(1, Math.round(duration * sampleRate), sampleRate);
+  const samples = buffer.getChannelData(0);
+  const lowCut = 1 - Math.exp(-2 * Math.PI * 180 / sampleRate);
+
+  for (const [at, length, attack, level, frequency] of strokes) {
+    const first = Math.round(at * sampleRate);
+    const count = Math.round(length * sampleRate);
+    const attackSamples = attack * sampleRate;
+    const highCut = 1 - Math.exp(-2 * Math.PI * frequency / sampleRate);
+    let filtered = 0;
+    let softened = 0;
+    let low = 0;
+
+    for (let i = 0; i < count; i++) {
+      const noise = Math.random() * 2 - 1;
+      filtered += highCut * (noise - filtered);
+      softened += highCut * (filtered - softened);
+      low += lowCut * (softened - low);
+      const rise = Math.min(1, i / attackSamples);
+      const fall = 1 - i / count;
+      samples[first + i] += (softened - low) * level * rise * fall ** 2;
+    }
+  }
+  return buffer;
+}
+
 export function createGameAudio() {
   let context;
   let master;
@@ -29,6 +85,15 @@ export function createGameAudio() {
   let timer;
   let lastTick;
   let lastCountdown;
+  let shuffleSource;
+  const shuffledRounds = new Set();
+  const shuffleBuffers = new Map();
+
+  function stopShuffle() {
+    const source = shuffleSource;
+    shuffleSource = undefined;
+    source?.stop();
+  }
 
   function tone(note, { duration, level, shape = 'sine', delay = 0, output = master }) {
     const start = context.currentTime + delay;
@@ -50,7 +115,9 @@ export function createGameAudio() {
   }
 
   function setScene(next) {
-    const active = enabled && !document.hidden && context?.state === 'running' ? next : undefined;
+    const canPlay = enabled && !document.hidden && context?.state === 'running';
+    if (!canPlay) stopShuffle();
+    const active = canPlay ? next : undefined;
     if (scene === active) return;
     scene = active;
     clearInterval(timer);
@@ -95,6 +162,9 @@ export function createGameAudio() {
       const Audio = globalThis.AudioContext ?? globalThis.webkitAudioContext;
       if (!Audio) throw new Error('Web Audio unavailable');
       context = new Audio();
+      context.addEventListener('statechange', () => {
+        if (context.state !== 'running') stopShuffle();
+      });
       master = context.createGain();
       master.connect(context.destination);
     }
@@ -123,6 +193,36 @@ export function createGameAudio() {
       tone(72, { duration: 0.17, level: 0.075, delay: 0.06 });
     },
     setScene,
+    shuffle(roundId, { elapsedMs = 0, reducedMotion = false } = {}) {
+      if (!enabled || document.hidden || context.state !== 'running') return;
+      if (roundId == null || shuffledRounds.has(roundId) || !Number.isFinite(elapsedMs)) return;
+      const score = reducedMotion ? softPaperShuffle : paperShuffle;
+      const offset = Math.max(0, elapsedMs) / 1000;
+      if (offset >= score.duration) return;
+
+      let buffer = shuffleBuffers.get(score);
+      if (!buffer) {
+        buffer = makePaperShuffle(context, score);
+        shuffleBuffers.set(score, buffer);
+      }
+      stopShuffle();
+      const start = context.currentTime;
+      const source = context.createBufferSource();
+      const envelope = context.createGain();
+      source.buffer = buffer;
+      envelope.gain.setValueAtTime(0, start);
+      envelope.gain.linearRampToValueAtTime(1, start + 0.006);
+      source.connect(envelope);
+      envelope.connect(master);
+      source.onended = () => {
+        source.disconnect();
+        envelope.disconnect();
+        if (shuffleSource === source) shuffleSource = undefined;
+      };
+      source.start(start, offset);
+      shuffleSource = source;
+      shuffledRounds.add(roundId);
+    },
     countdown(roundId, seconds) {
       if (!enabled || document.hidden || context.state !== 'running') return;
       if (lastCountdown?.roundId === roundId && seconds >= lastCountdown.seconds) return;

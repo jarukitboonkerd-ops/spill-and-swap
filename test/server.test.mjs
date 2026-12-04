@@ -60,7 +60,10 @@ test('five clients receive one private swapped answer and only the host controls
   assert.deepEqual((await read(guest)).data.lobbyReady, [true, true, true, true, false]);
   const { roundId, phase } = (await lobbyReady(tokens.at(-1), true)).data;
   assert.equal(phase, 'answering');
-  assert.equal('playerNames' in (await read(guest)).data, false);
+  const opening = (await read(guest)).data;
+  assert.equal('playerNames' in opening, false);
+  assert.deepEqual(opening.submissionRoster, names.map(name => ({ name, sealed: false })));
+  assert.equal(opening.dealStartsAt, undefined);
   now += 3000;
   assert.equal((await read(host)).data.playerCount, 5);
   assert.equal((await api(room + '/join', { body: { joinKey: '1'.repeat(32) } })).data.token, guest);
@@ -72,18 +75,22 @@ test('five clients receive one private swapped answer and only the host controls
       const pending = await read(guest);
       assert.equal(pending.data.answers, null);
       assert.equal(pending.data.submittedCount, i + 1);
+      assert.deepEqual(pending.data.submissionRoster, names.map((name, index) => ({ name, sealed: index <= i })));
       assert.doesNotMatch(JSON.stringify(pending.data), /คำตอบ \d/);
     }
   }
 
-  const stateKeys = ['answerStartsAt', 'answers', 'deadline', 'hasSubmitted', 'isHost', 'isReady', 'mode', 'modes', 'phase', 'playerCount',
-    'question', 'questionCount', 'questionNumber', 'readyCount', 'roundId', 'serverNow', 'submittedCount', 'swapRound', 'unlockedModes'];
+  const stateKeys = ['answerStartsAt', 'answers', 'deadline', 'dealStartsAt', 'hasSubmitted', 'isHost', 'isReady', 'mode', 'modes', 'phase',
+    'playerCount', 'question', 'questionCount', 'questionNumber', 'readyCount', 'roundId', 'serverNow', 'submissionRoster', 'submittedCount',
+    'swapRound', 'unlockedModes'];
   const results = await Promise.all(tokens.map(read));
   for (const result of results) {
     assert.equal(result.headers.get('cache-control'), 'no-store');
     assert.deepEqual(Object.keys(result.data).sort(), stateKeys);
     assert.equal(result.data.phase, 'revealed');
     assert.equal(result.data.swapRound, true);
+    assert.deepEqual(result.data.submissionRoster, names.map(name => ({ name, sealed: true })));
+    assert.equal(result.data.dealStartsAt, now + 800);
     assert.equal(result.data.answers.length, 1);
   }
   assert.deepEqual(results.flatMap(({ data }) => data.answers).sort(), tokens.map((_, i) => `คำตอบ ${i}`));
@@ -103,6 +110,8 @@ test('five clients receive one private swapped answer and only the host controls
   assert.equal(next.phase, 'answering');
   assert.equal(next.questionNumber, 2);
   assert.equal(next.answers, null);
+  assert.deepEqual(next.submissionRoster, names.map(name => ({ name, sealed: false })));
+  assert.equal(next.dealStartsAt, undefined);
 });
 
 test('rejects malformed JSON and unknown rooms', async (t) => {

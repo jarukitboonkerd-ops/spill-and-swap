@@ -4,6 +4,7 @@ import { decks, legacyBasicQuestions, modes } from './questions.mjs';
 
 export const newRoomCode = () => randomBytes(8).toString('hex');
 const ROUND_MS = 60_000;
+const SWAP_DEAL_DELAY_MS = 800;
 
 export class RoomError extends Error {
   constructor(status, message) {
@@ -31,6 +32,10 @@ function playerNickname(name) {
     throw new RoomError(400, 'กรอกชื่อเล่นความยาว 1–20 ตัวอักษร');
   }
   return nickname;
+}
+
+function displayName(room, player, index) {
+  return room.playerNames?.get(player) ?? (player === room.host ? 'โฮสต์' : 'เพื่อน ' + index);
 }
 
 function shuffleAnswers(answers) {
@@ -61,6 +66,7 @@ export function createRoomStore({ now = Date.now, shuffle = shuffleAnswers, room
     if (room.phase !== 'answering') return;
     if (time < room.deadline && room.submissions.size < room.players.size) return;
     if (isSwapRound(room)) {
+      room.dealStartsAt = time + SWAP_DEAL_DELAY_MS;
       // Deal around a shuffled circle so no answer returns to its writer.
       const players = shuffle([...room.players]);
       room.swappedAnswers = new Map();
@@ -80,6 +86,7 @@ export function createRoomStore({ now = Date.now, shuffle = shuffleAnswers, room
   function clearQuestion(room) {
     room.deadline = null;
     room.answerStartsAt = null;
+    room.dealStartsAt = null;
     room.answers = null;
     room.swappedAnswers = null;
     room.submissions.clear();
@@ -95,6 +102,7 @@ export function createRoomStore({ now = Date.now, shuffle = shuffleAnswers, room
   }
 
   function unlockedModes(room) {
+    if (room.swapStarter && room.basicComplete) return [];
     return room.basicComplete ? ['basic', 'memories', 'multiverse'] : ['basic'];
   }
 
@@ -105,13 +113,13 @@ export function createRoomStore({ now = Date.now, shuffle = shuffleAnswers, room
     const questions = questionsFor(room);
     const swapRound = isSwapRound(room);
     const swappedAnswer = room.swappedAnswers?.get(token);
+    const answerStartsAt = answerStart(room);
     return {
       phase: room.phase,
       isHost: room.host === token,
       playerCount: room.players.size,
       ...(room.phase === 'lobby' && {
-        playerNames: [...room.players].map((player, index) =>
-          room.playerNames?.get(player) ?? (player === room.host ? 'โฮสต์' : 'เพื่อน ' + index)),
+        playerNames: [...room.players].map((player, index) => displayName(room, player, index)),
         ...(room.requireLobbyReady && {
           lobbyReady: [...room.players].map(player => room.readyPlayers.has(player)),
         }),
@@ -120,7 +128,7 @@ export function createRoomStore({ now = Date.now, shuffle = shuffleAnswers, room
       hasSubmitted: room.submissions.has(token),
       roundId: room.roundId,
       deadline: room.deadline,
-      answerStartsAt: answerStart(room),
+      answerStartsAt,
       serverNow,
       question: questions[room.questionIndex],
       mode: room.mode,
@@ -137,6 +145,15 @@ export function createRoomStore({ now = Date.now, shuffle = shuffleAnswers, room
       readyCount: room.readyPlayers.size,
       isReady: room.readyPlayers.has(token),
       ...(swapRound && { swapRound }),
+      ...(swapRound && (room.phase === 'answering' || room.phase === 'revealed') && {
+        submissionRoster: [...room.players].map((player, index) => ({
+          name: displayName(room, player, index),
+          sealed: room.submissions.has(player),
+        })),
+      }),
+      ...(swapRound && room.phase === 'revealed' && {
+        dealStartsAt: room.dealStartsAt ?? answerStartsAt ?? serverNow,
+      }),
       answers: swapRound
         ? room.phase === 'revealed' ? (swappedAnswer === undefined ? [] : [swappedAnswer]) : null
         : room.answers && [...room.answers],

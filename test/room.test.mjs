@@ -26,7 +26,7 @@ function fixture({ swap = false } = {}) {
     tick(3000);
     return round.roundId;
   };
-  return { store, code, host, guest, state, start, tick, expire: () => { now += 60_000; } };
+  return { store, rooms, code, host, guest, state, start, tick, expire: () => { now += 60_000; } };
 }
 
 test('reveals on last submission and keeps the shuffled order', () => {
@@ -80,7 +80,7 @@ test('rejects duplicate, invalid and stale submissions while retaining duplicate
   assert.equal(state().submittedCount, 0);
 });
 
-test('unanimous readiness advances three starter questions before unlocking the next modes', () => {
+test('unanimous readiness advances three starter questions and then locks every mode', () => {
   const { store, code, host, guest, state, start, tick } = fixture({ swap: true });
   assert.deepEqual(state().unlockedModes, ['basic']);
   const questions = new Set();
@@ -111,9 +111,30 @@ test('unanimous readiness advances three starter questions before unlocking the 
   }
   assert.equal(questions.size, 3);
   assert.equal(state().phase, 'modes');
-  assert.deepEqual(state().unlockedModes, ['basic', 'memories', 'multiverse']);
+  assert.deepEqual(state().unlockedModes, []);
+  assert.equal(state().submissionRoster, undefined);
+  assert.equal(state().dealStartsAt, undefined);
   assert.throws(() => store.selectMode(code, guest, 'memories'), { status: 403 });
-  assert.throws(() => store.selectMode(code, host, 'romantic'), { status: 409 });
+  for (const { id: mode } of state().modes) {
+    assert.throws(() => store.selectMode(code, host, mode), { status: 409 });
+  }
+  assert.equal(state(guest).phase, 'modes');
+});
+
+test('rooms created before the swap demo can still select their previously available modes', () => {
+  const { store, code, host, guest, state, start, tick, expire } = fixture();
+  let id = start();
+  for (let number = 1; number <= legacyBasicQuestions.length; number += 1) {
+    expire();
+    assert.equal(state().phase, 'revealed');
+    assert.equal(state().submissionRoster, undefined);
+    assert.equal(state().dealStartsAt, undefined);
+    store.ready(code, host, id, true);
+    const next = store.ready(code, guest, id, true);
+    id = next.roundId;
+    tick(3000);
+  }
+  assert.deepEqual(state().unlockedModes, ['basic', 'memories', 'multiverse']);
   store.selectMode(code, host, 'multiverse');
   assert.equal(state(guest).mode, 'multiverse');
   assert.equal(state().questionNumber, 1);
@@ -121,15 +142,34 @@ test('unanimous readiness advances three starter questions before unlocking the 
   assert.equal(state().swapRound, undefined);
 });
 
-test('an incomplete starter round deals the submitted answer to another player', () => {
+test('an incomplete starter round preserves empty roster slots and deals the submitted answer privately', () => {
   const { store, code, host, guest, state, start, expire } = fixture({ swap: true });
   const id = start();
   store.submit(code, host, id, 'ของโฮสต์');
   assert.equal(state(guest).answers, null);
   expire();
-  assert.deepEqual(state().answers, []);
+  const revealed = state();
+  assert.deepEqual(revealed.answers, []);
+  assert.deepEqual(revealed.submissionRoster, [{ name: 'โฮสต์', sealed: true }, { name: 'เพื่อน 1', sealed: false }]);
+  assert.equal(revealed.dealStartsAt, revealed.serverNow + 800);
   assert.deepEqual(state(guest).answers, ['ของโฮสต์']);
-  assert.deepEqual(state(guest).answers, ['ของโฮสต์']);
+  assert.equal(state(guest).dealStartsAt, revealed.dealStartsAt);
+});
+
+test('reloading a persisted swap reveal preserves its deal time and provides a past start for older rooms', () => {
+  const { store, rooms, code, host, guest, start } = fixture({ swap: true });
+  const id = start();
+  store.submit(code, host, id, 'หนึ่ง');
+  const revealed = store.submit(code, guest, id, 'สอง');
+  const savedRooms = structuredClone(rooms);
+  const restored = createRoomStore({ rooms: savedRooms, now: () => revealed.serverNow + 300 });
+  assert.equal(restored.read(code, host).dealStartsAt, revealed.serverNow + 800);
+  assert.deepEqual(restored.read(code, host).answers, ['สอง']);
+
+  delete savedRooms.get(code).dealStartsAt;
+  const legacyReveal = restored.read(code, host);
+  assert.equal(legacyReveal.dealStartsAt, legacyReveal.answerStartsAt);
+  assert.ok(legacyReveal.dealStartsAt < legacyReveal.serverNow);
 });
 
 test('server reserves three seconds before opening and sixty seconds to answer', () => {
