@@ -1,6 +1,6 @@
 import { RoomError } from './room.mjs';
 
-export const roomRoute = /^\/api\/rooms\/([0-9a-f]{16})(?:\/(join|start|answers|ready|lobby-ready|mode))?$/;
+export const roomRoute = /^\/api\/rooms\/([0-9a-f]{16})(?:\/(join|recover|start|answers|ready|lobby-ready|mode))?$/;
 export const roomPage = /^\/room\/[0-9a-f]{16}$/;
 export const maxBodyBytes = 16_384;
 
@@ -24,6 +24,7 @@ export async function handleRoom(store, route, method, authorization, body) {
       const { joinKey, name } = await body();
       return store.join(code, joinKey, name);
     }
+    case 'recover': return store.recover(code, (await body()).joinKey);
     case 'start': return store.start(code, token);
     case 'lobby-ready': {
       const { isReady } = await body();

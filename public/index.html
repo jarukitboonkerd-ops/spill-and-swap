@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#191728">
   <title>Spill and Swap</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+Thai:wght@600;700&amp;family=Poiret+One&amp;display=swap">
-  <link rel="stylesheet" href="/styles.css?v=demo-table">
-  <script type="module" src="/app.js?v=demo-table"></script>
+  <link rel="stylesheet" href="/styles.css?v=room-flow">
+  <script type="module" src="/app.js?v=room-flow"></script>
 </head>
 <body>
   <main>
@@ -44,9 +44,15 @@
       <h1>เข้าห้อง</h1>
       <form id="join-form">
         <label for="nickname" lang="en">Nickname</label>
-        <input id="nickname" name="nickname" maxlength="40" placeholder="พิมพ์ชื่อเล่น" autocomplete="nickname" required>
+        <input id="nickname" name="nickname" placeholder="พิมพ์ชื่อเล่น" autocomplete="nickname" aria-describedby="join-name-error" required>
+        <p id="join-name-error" class="field-error" role="status" hidden></p>
         <button id="join" class="lobby-primary" type="submit">เข้าห้อง</button>
       </form>
+      <div id="recover-seat" hidden>
+        <p>ใช้ลิงก์ส่วนตัวเพื่อกลับไปเล่นต่อจากที่นั่งเดิม</p>
+        <button id="recover" class="lobby-primary" type="button">กลับเข้าที่นั่งเดิม</button>
+        <button id="cancel-recover" class="secondary" type="button">เข้าห้องตามปกติ</button>
+      </div>
     </section>
     <section id="lobby" hidden>
       <h1 id="lobby-title" tabindex="-1">รอเพื่อนเข้าห้อง</h1>
@@ -79,42 +85,53 @@
         </div>
       </div>
       <button id="start" class="lobby-primary">เริ่มเกม <span aria-hidden="true">→</span></button>
+      <details id="seat-link-panel" hidden>
+        <summary>ลิงก์กลับเข้าที่นั่ง</summary>
+        <p id="seat-link-help">เก็บลิงก์นี้ไว้ใช้เองถ้าแท็บปิดหรือเปลี่ยนเครื่อง</p>
+        <div class="share">
+          <input id="seat-link" aria-label="ลิงก์ส่วนตัวกลับเข้าที่นั่ง" aria-describedby="seat-link-help" readonly>
+          <button id="copy-seat-link" class="secondary" type="button">คัดลอก</button>
+        </div>
+        <p id="seat-link-status" class="sr-only" role="status"></p>
+      </details>
       <details><summary>โหมดเกม</summary><ul class="mode-list" id="lobby-modes"></ul></details>
     </section>
     <section id="answering" hidden>
       <div id="round-stage">
-        <p id="round-intro" hidden>กำลังเปิดซองโจทย์</p>
+        <p id="round-intro" tabindex="-1" hidden>กำลังเปิดซองโจทย์</p>
         <div id="round-envelope" class="spill-mail" hidden>
           <span class="spill-lining" aria-hidden="true"></span>
           <span class="spill-fold" aria-hidden="true"></span>
           <span class="spill-front" aria-hidden="true"></span>
           <span id="round-number" class="round-seal"></span>
         </div>
-        <h1 id="question"></h1>
+        <h1 id="question" tabindex="-1"></h1>
       </div>
       <div id="clock" class="clock"></div>
       <progress id="time-bar" max="60" value="60" aria-label="เวลาตอบที่เหลือ"></progress>
       <form id="answer-form">
         <label for="draft">คำตอบของคุณ</label>
-        <textarea id="draft" rows="4" placeholder="พิมพ์คำตอบที่นี่"></textarea>
+        <textarea id="draft" rows="4" placeholder="พิมพ์คำตอบที่นี่" aria-describedby="length draft-error"></textarea>
         <p class="count" id="length">0 / 500</p>
+        <p id="draft-error" class="field-error" role="status" hidden></p>
         <button id="send" type="submit" disabled>ส่งคำตอบ</button>
       </form>
-      <div id="answer-status" role="status" aria-atomic="true">
+      <div id="answer-status" role="status" aria-atomic="true" tabindex="-1">
         <p id="sent" hidden>ส่งคำตอบแล้ว</p>
         <p id="progress"></p>
       </div>
       <ul id="answer-seals" class="seal-roster" aria-label="สถานะปิดซองของผู้เล่น" hidden></ul>
     </section>
     <section id="revealed" hidden>
-      <h1 id="result-question"></h1>
+      <h1 id="result-question" tabindex="-1"></h1>
+      <p id="answer-timeout" class="field-error" role="status" hidden>หมดเวลา · คำตอบของคุณยังไม่ได้ส่ง</p>
       <div id="answer-delivery">
         <ol id="answers" aria-label="ซองคำตอบนิรนาม"></ol>
         <ul id="deal-seals" class="seal-roster" aria-label="ซองพร้อมสับ" hidden></ul>
         <div id="mail-shuffle" aria-hidden="true" hidden></div>
       </div>
       <span id="deal-status" class="sr-only" role="status"></span>
-      <p id="empty" hidden>รอบนี้ไม่มีคำตอบที่ส่งทัน</p>
+      <p id="empty" tabindex="-1" hidden>รอบนี้ไม่มีคำตอบที่ส่งทัน</p>
       <p id="conversation-prompt">อยากฟังเรื่องไหนต่อ? เรียกเลขซองแล้วถามได้เลย</p>
       <div class="ready-bar">
         <span class="ready-indicator" aria-hidden="true">
@@ -125,11 +142,14 @@
       </div>
     </section>
     <section id="modes" hidden>
-      <h1 id="modes-title">จบตัวทดลองแล้ว</h1>
+      <h1 id="modes-title" tabindex="-1">จบตัวทดลองแล้ว</h1>
       <p id="mode-instructions"></p>
       <ul class="mode-list" id="mode-options"></ul>
-      <h2 id="locked-modes-title">โหมดอื่น ๆ</h2>
-      <ul class="mode-list" id="locked-modes" aria-labelledby="locked-modes-title"></ul>
+      <a id="finish-home" href="/" hidden>กลับหน้าแรก</a>
+      <details id="other-modes">
+        <summary id="locked-modes-title">ดูโหมดอื่น ๆ</summary>
+        <ul class="mode-list" id="locked-modes" aria-labelledby="locked-modes-title"></ul>
+      </details>
     </section>
     <p id="notice" role="status" aria-live="polite" hidden></p>
     <dialog id="host-name-dialog" aria-labelledby="host-name-title">
@@ -139,8 +159,8 @@
       </div>
       <form id="host-name-form">
         <label for="host-nickname" lang="en">Nickname</label>
-        <input id="host-nickname" name="nickname" maxlength="40" placeholder="พิมพ์ชื่อเล่น" autocomplete="nickname" required autofocus>
-        <p id="host-name-error" role="status" hidden></p>
+        <input id="host-nickname" name="nickname" placeholder="พิมพ์ชื่อเล่น" autocomplete="nickname" aria-describedby="host-name-error" required autofocus>
+        <p id="host-name-error" class="field-error" role="status" hidden></p>
         <button id="confirm-create" class="lobby-primary" type="submit">สร้างห้อง</button>
       </form>
     </dialog>
@@ -164,8 +184,9 @@
         <span class="mail-pocket" aria-hidden="true"></span>
         <span class="mail-seal" aria-hidden="true"></span>
         <span class="mail-number" aria-hidden="true"></span>
+        <span class="mail-open-hint" aria-hidden="true" hidden>แตะเปิดซอง</span>
       </button>
-      <div class="mail-slot" hidden><p class="mail-paper"></p></div>
+      <div class="mail-slot" hidden><p class="mail-paper" tabindex="-1"></p></div>
     </li>
   </template>
 </body>

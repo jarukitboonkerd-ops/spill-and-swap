@@ -8,6 +8,7 @@ const assets = new Map([
   ['/qr-encoder.mjs', [new URL(import.meta.resolve('qrcode-generator')), 'text/javascript']],
   ['/', [new URL('./public/index.html', import.meta.url), 'text/html']],
   ['/game-audio.mjs', [new URL('./public/game-audio.mjs', import.meta.url), 'text/javascript']],
+  ['/text-limits.mjs', [new URL('./public/text-limits.mjs', import.meta.url), 'text/javascript']],
   ['/app.js', [new URL('./public/app.js', import.meta.url), 'text/javascript']],
   ['/styles.css', [new URL('./public/styles.css', import.meta.url), 'text/css']],
 ]);

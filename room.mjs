@@ -1,5 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
 
+import { answerLimit, countCharacters, nicknameLimit } from './public/text-limits.mjs';
 import { decks, legacyBasicQuestions, modes } from './questions.mjs';
 
 export const newRoomCode = () => randomBytes(8).toString('hex');
@@ -25,11 +26,17 @@ function isSwapRound(room) {
   return room.swapStarter === true && room.mode === 'basic';
 }
 
+function validateJoinKey(joinKey) {
+  if (typeof joinKey !== 'string' || !/^[0-9a-f]{32}$/.test(joinKey)) {
+    throw new RoomError(400, 'ข้อมูลเข้าห้องไม่ถูกต้อง');
+  }
+}
+
 function playerNickname(name) {
   if (name === undefined) return undefined;
   const nickname = typeof name === 'string' ? name.trim() : '';
-  if (!nickname || [...nickname].length > 20 || /\p{Cc}/u.test(nickname)) {
-    throw new RoomError(400, 'กรอกชื่อเล่นความยาว 1–20 ตัวอักษร');
+  if (!nickname || /\p{Cc}/u.test(nickname) || countCharacters(nickname) > nicknameLimit) {
+    throw new RoomError(400, `กรอกชื่อเล่นความยาว 1–${nicknameLimit} ตัวอักษร`);
   }
   return nickname;
 }
@@ -188,9 +195,7 @@ export function createRoomStore({ now = Date.now, shuffle = shuffleAnswers, room
 
     join(code, joinKey, name) {
       const room = find(code);
-      if (typeof joinKey !== 'string' || !/^[0-9a-f]{32}$/.test(joinKey)) {
-        throw new RoomError(400, 'ข้อมูลเข้าห้องไม่ถูกต้อง');
-      }
+      validateJoinKey(joinKey);
       const existing = room.joinKeys.get(joinKey);
       if (existing) return { code, token: existing };
       if (room.phase !== 'lobby' && room.phase !== 'modes') {
@@ -204,6 +209,16 @@ export function createRoomStore({ now = Date.now, shuffle = shuffleAnswers, room
         room.playerNames.set(token, nickname);
       }
       room.joinKeys.set(joinKey, token);
+      return { code, token };
+    },
+
+    recover(code, joinKey) {
+      const room = find(code);
+      validateJoinKey(joinKey);
+      const token = room.joinKeys?.get(joinKey);
+      if (!token || token === room.host || !room.players.has(token)) {
+        throw new RoomError(403, 'กู้คืนที่นั่งในห้องนี้ไม่ได้');
+      }
       return { code, token };
     },
 
@@ -239,8 +254,8 @@ export function createRoomStore({ now = Date.now, shuffle = shuffleAnswers, room
         throw new RoomError(409, 'รอบนี้ปิดรับหรือส่งคำตอบไปแล้ว');
       }
       const answer = typeof text === 'string' ? text.trim() : '';
-      if (!answer || [...answer].length > 500) {
-        throw new RoomError(400, 'กรอกคำตอบความยาว 1–500 ตัวอักษร');
+      if (!answer || countCharacters(answer) > answerLimit) {
+        throw new RoomError(400, `กรอกคำตอบความยาว 1–${answerLimit} ตัวอักษร`);
       }
       room.submissions.set(token, answer);
       return read(code, token);

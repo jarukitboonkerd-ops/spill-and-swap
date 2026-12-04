@@ -22,13 +22,17 @@ button, input, textarea { font: inherit; border-radius: 12px; min-height: 48px; 
 button { width: 100%; padding: 10px 16px; border: 0; background: var(--accent); color: #241636; font-weight: 800; cursor: pointer; }
 button:disabled { opacity: .55; cursor: default; }
 button.secondary { width: auto; background: #403451; color: #fbf5ed; }
-input, textarea { width: 100%; padding: 12px; border: 1px solid var(--line); background: #191728; color: inherit; }
+input, textarea { width: 100%; padding: 12px; border: 1px solid #91819f; background: #191728; color: inherit; }
 textarea { display: block; resize: vertical; }
 :focus-visible { outline: 2px solid #fbc86b; outline-offset: 3px; }
+:is(#question, #result-question, #round-intro, #empty, #modes-title, .mail-envelope, .mail-paper) {
+  scroll-margin-block: 16px 90px;
+}
 .share { display: flex; gap: 8px; margin-bottom: 18px; }
 .share input { min-width: 0; }
 .clock { display: inline-block; margin-bottom: 16px; padding: 6px 13px; border-radius: 18px; background: #443252; color: #f5dbff; font-variant-numeric: tabular-nums; }
 .count { text-align: right; margin: 5px 0 12px; font-size: .875rem; }
+.field-error { margin: 6px 0 12px; color: #ffc3ba; font-size: .875rem; }
 #notice { padding: 12px 16px; background: #3e3048; border-radius: 12px; }
 .mode-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
 .mode-list li { color: var(--accent); }
@@ -44,6 +48,8 @@ body {
 header { margin-bottom: clamp(18px, 5vh, 48px); }
 section { border-color: #73578a; box-shadow: 0 8px 0 #130e21; }
 summary { margin-top: 20px; cursor: pointer; }
+:is(#lobby, #modes) summary { min-height: 44px; padding-block: 11px; line-height: 22px; }
+#finish-home { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); }
 #time-bar { display: block; width: 100%; margin-bottom: 18px; accent-color: var(--accent); }
 #answers {
   display: grid;
@@ -161,6 +167,14 @@ summary { margin-top: 20px; cursor: pointer; }
   z-index: 4;
 }
 .mail-number { font-size: .8rem; font-variant-numeric: tabular-nums; }
+.mail-open-hint {
+  position: relative;
+  z-index: 4;
+  margin: 0 auto 3px;
+  color: #53362d;
+  font-size: .8rem;
+}
+.mail-paper:focus-visible { outline-color: #8f3e46; outline-offset: -5px; }
 :is(.is-swap, #mail-shuffle) .mail-seal {
   top: 55%;
   width: 32px;
@@ -569,7 +583,10 @@ main:has(#lobby:not([hidden]), #join-screen:not([hidden])) > header {
   background: #863d3e;
   color: #fff1d2;
 }
-#lobby > details:last-child summary { font-size: .85rem; }
+#lobby > details summary { font-size: .85rem; }
+#seat-link-panel p { margin: 8px 0; font-size: .85rem; }
+#copy-seat-link { white-space: nowrap; }
+#recover-seat .secondary { margin-inline-start: 8px; }
 #guest-wait-status { margin: 24px 0 12px; color: var(--accent); font-size: 1rem; font-weight: 800; }
 
 .seal-roster {
@@ -657,6 +674,15 @@ main:has(#lobby:not([hidden]), #join-screen:not([hidden])) > header {
 }
 .round-first:not(.round-counting) .spill-flap { z-index: 0; transform: scaleY(-.72); }
 .round-first:not(.round-counting) .round-seal { opacity: 0; }
+#answering.is-submitted .round-first { min-height: 0; }
+#answering.is-submitted .round-first #question {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  animation: none;
+}
 .round-compact #round-envelope { display: none; }
 .round-compact.round-counting { padding: 24px 0; }
 @media (prefers-reduced-motion: no-preference) {
@@ -681,7 +707,8 @@ main:has(#lobby:not([hidden]), #join-screen:not([hidden])) > header {
 }
 :is(#game-guide, #host-name-dialog)::backdrop { background: #1c1129ad; }
 #host-name-form label { margin-top: 12px; color: #53404d; }
-#host-name-form input { border-color: #b49370; background: #fffaef; color: #342138; }
+#host-name-form input { border-color: #88654b; background: #fffaef; color: #342138; }
+:is(#game-guide, #host-name-dialog) :focus-visible { outline-color: #843e48; }
 #host-name-form .lobby-primary { display: block; margin: 18px auto 0; }
 #host-name-error { margin: 7px 0 0; color: #863d3e; font-size: .86rem; }
 .guide-heading { display: flex; justify-content: space-between; align-items: center; }

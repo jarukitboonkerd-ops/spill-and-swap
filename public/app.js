@@ -1,4 +1,5 @@
 import { createGameAudio } from './game-audio.mjs?v=demo-table';
+import { answerLimit, countCharacters, nicknameLimit } from './text-limits.mjs';
 
 const $ = (id) => document.getElementById(id);
 const audio = createGameAudio();
@@ -9,6 +10,8 @@ let storageKey = 'friends:' + code;
 let roomPath = '/api/rooms/' + code;
 const screens = ['home', 'join-screen', 'lobby', 'answering', 'revealed', 'modes'];
 let token = code ? sessionStorage.getItem(storageKey) : null;
+let recoveryKey = code ? location.hash.match(/^#seat=([0-9a-f]{32})$/)?.[1] : undefined;
+if (recoveryKey) history.replaceState(null, '', location.pathname + location.search);
 let state;
 let pending = false;
 let reading = false;
@@ -42,13 +45,19 @@ async function startOpeningMusic(automatic = false) {
 
 function show(screen) {
   for (const id of screens) $(id).hidden = id !== screen;
-  $('guide-launch').hidden = screen !== 'lobby' && screen !== 'join-screen';
+  $('guide-launch').hidden = !['home', 'lobby', 'join-screen'].includes(screen);
   if ($('guide-launch').hidden && $('game-guide').open) $('game-guide').close();
 }
 
 function notice(message = '') {
   $('notice').textContent = message;
   $('notice').hidden = !message;
+}
+
+function focusGame(target) {
+  if (document.hidden || !target) return;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: 'nearest' });
 }
 
 async function request(path, { method = 'GET', data } = {}) {
@@ -71,9 +80,13 @@ async function request(path, { method = 'GET', data } = {}) {
 }
 
 function updateDraft() {
-  const length = [...$('draft').value.trim()].length;
-  $('length').textContent = length + ' / 500';
-  $('send').disabled = pending || checkingSubmission || length === 0 || length > 500;
+  const draft = $('draft');
+  const length = countCharacters(draft.value.trim());
+  const count = length + ' / ' + answerLimit;
+  if ($('length').textContent !== count) $('length').textContent = count;
+  const tooLong = length > answerLimit;
+  fieldMessage(draft, $('draft-error'), tooLong ? 'คำตอบยาวเกิน ' + answerLimit + ' ตัวอักษร' : '');
+  $('send').disabled = pending || checkingSubmission || length === 0 || tooLong;
 }
 
 function updateClock() {
@@ -88,22 +101,24 @@ function updateClock() {
   }
   stage.classList.toggle('round-counting', lead > 0);
   $('round-intro').hidden = !lead;
-  $('round-envelope').hidden = !lead && state.roundId !== 1;
+  $('round-envelope').hidden = !lead && (state.roundId !== 1 || state.hasSubmitted);
   const digit = state.roundId === 1 ? $('round-number') : $('round-intro');
   const countdown = state.roundId === 1 ? String(lead) : 'ข้อถัดไป · ' + lead;
   if (lead && digit.textContent !== countdown) digit.textContent = countdown;
-  $('clock').hidden = lead > 0;
+  $('clock').hidden = lead > 0 || state.hasSubmitted;
   const clock = Math.ceil(remaining) + ' วินาที';
   if ($('clock').textContent !== clock) $('clock').textContent = clock;
-  $('time-bar').hidden = lead > 0;
+  $('time-bar').hidden = lead > 0 || state.hasSubmitted;
   $('time-bar').value = remaining;
+  const questionWasHidden = $('question').hidden;
   $('question').hidden = lead > 0;
   $('answer-form').hidden = lead > 0 || state.hasSubmitted;
   $('answer-status').hidden = lead > 0;
   $('answer-seals').hidden = lead > 0 || !state.submissionRoster?.length;
   audio.setScene(remaining > 0 ? 'answering' : undefined);
   if (lead && state.roundId === 1) audio.countdown(state.roundId, lead);
-  else audio.tick(state.roundId, Math.ceil(remaining));
+  else if (!state.hasSubmitted) audio.tick(state.roundId, Math.ceil(remaining));
+  if (!lead && questionWasHidden) focusGame($('question'));
 }
 
 function renderModes(next, id, canSelect) {
@@ -157,7 +172,21 @@ async function drawInviteQr(url, animate) {
   }
 }
 
-function answerEnvelope(answer, index, swapRound) {
+function syncRevealControls() {
+  const swap = state.swapRound;
+  const hasAnswers = state.answers.length > 0;
+  const opened = Boolean($('answers').querySelector('[aria-expanded="true"]'));
+  $('revealed').querySelector('.ready-bar').hidden = swap && hasAnswers && !opened;
+  $('conversation-prompt').hidden = !hasAnswers || (swap && !opened);
+  $('conversation-prompt').textContent = swap ? 'อ่านให้วงฟัง' : 'อยากฟังเรื่องไหนต่อ? เรียกเลขซองแล้วถามได้เลย';
+}
+
+function focusReveal() {
+  const answer = $('answers').querySelector('.mail-slot:not([hidden]) .mail-paper');
+  focusGame(answer ?? $('answers').querySelector('.mail-envelope') ?? $('empty'));
+}
+
+function answerEnvelope(answer, index, swapRound, alreadyReady) {
   const item = $('answer-envelope').content.firstElementChild.cloneNode(true);
   const button = item.querySelector('.mail-envelope');
   const slot = item.querySelector('.mail-slot');
@@ -168,22 +197,35 @@ function answerEnvelope(answer, index, swapRound) {
   const envelopeName = 'ซอง ' + String(index + 1).padStart(2, '0');
   number.textContent = envelopeName;
   number.hidden = swapRound;
+  const hint = item.querySelector('.mail-open-hint');
+  hint.hidden = !swapRound;
   button.setAttribute('aria-label', swapRound ? 'เปิดซองจดหมาย' : 'เปิด' + envelopeName);
 
-  button.onclick = () => {
-    if (!slot.hidden) return;
+  function showPaper() {
     paper.textContent = answer;
     slot.hidden = false;
+    hint.hidden = true;
     button.setAttribute('aria-expanded', 'true');
     button.setAttribute('aria-disabled', 'true');
+    button.tabIndex = -1;
+  }
 
-    if (reduceMotion.matches || typeof slot.animate !== 'function') return;
-    const rise = slot.getBoundingClientRect().height;
-    const timing = { duration: 360, delay: 125, easing: 'cubic-bezier(.22,.65,.25,1)', fill: 'backwards' };
-    item.classList.add('mail-opening');
-    // Keep the paper full-sized while the pocket masks the part still inside.
-    slot.animate([{ height: '0px' }, { height: rise + 'px' }], timing);
-    paper.animate([{ transform: 'translateY(var(--paper-tuck))' }, { transform: 'none' }], timing);
+  if (swapRound && alreadyReady) showPaper();
+  button.onclick = () => {
+    if (!slot.hidden) return;
+    showPaper();
+    syncRevealControls();
+    focusGame(paper);
+    if (!reduceMotion.matches && typeof slot.animate === 'function') {
+      const rise = slot.getBoundingClientRect().height;
+      const timing = { duration: 360, delay: 125, easing: 'cubic-bezier(.22,.65,.25,1)', fill: 'backwards' };
+      item.classList.add('mail-opening');
+      const slide = slot.animate([{ height: '0px' }, { height: rise + 'px' }], timing);
+      paper.animate([{ transform: 'translateY(var(--paper-tuck))' }, { transform: 'none' }], timing);
+      void slide.finished.then(() => {
+        if (document.activeElement === paper) paper.scrollIntoView({ block: 'nearest' });
+      }, () => {});
+    }
   };
   return item;
 }
@@ -263,6 +305,7 @@ function playEnvelopeDeal(next, startAt) {
       scene.hidden = true;
       scene.replaceChildren();
       status.textContent = next.answers.length ? 'ได้รับซองแล้ว' : 'แจกซองเสร็จแล้ว';
+      if (document.activeElement === $('result-question') || document.activeElement === document.body) focusReveal();
     });
   }, Math.max(0, startAt - performance.now()));
 }
@@ -292,6 +335,9 @@ function render(next) {
       $('invite-toggle').setAttribute('aria-expanded', 'false');
       $('invite-panel').hidden = !next.isHost;
       $('invite').value = invite;
+      const seatKey = next.isHost ? null : sessionStorage.getItem(storageKey + ':join');
+      $('seat-link-panel').hidden = !seatKey;
+      $('seat-link').value = seatKey ? invite + '#seat=' + seatKey : '';
       void drawInviteQr(invite, next.isHost && openingInvite);
       if (openingInvite || previous == null) $('lobby-title').focus({ preventScroll: true });
       openingInvite = false;
@@ -335,6 +381,7 @@ function render(next) {
     $('guest-wait-status').hidden = next.isHost;
     renderModes(next, 'lobby-modes', false);
   } else if (next.phase === 'answering') {
+    const entered = previous?.phase !== 'answering' || previous.roundId !== next.roundId;
     if (previous?.roundId !== next.roundId) {
       $('round-stage').className = next.roundId === 1 ? 'round-first' : 'round-compact';
       $('round-intro').textContent = 'กำลังเปิดซองโจทย์';
@@ -344,43 +391,53 @@ function render(next) {
     opensAt = performance.now() + ((next.answerStartsAt ?? next.deadline - 60_000) - next.serverNow);
     $('question').textContent = next.question;
     $('sent').hidden = !next.hasSubmitted;
+    $('answering').classList.toggle('is-submitted', next.hasSubmitted);
     renderSealRoster($('answer-seals'), next.submissionRoster);
     updateClock();
+    if (entered) focusGame($('question').hidden ? $('round-intro') : $('question'));
     const waiting = next.playerCount - next.submittedCount;
     const progress = next.hasSubmitted
       ? (waiting ? 'รออีก ' + waiting + ' คนส่งคำตอบ' : 'กำลังเปิดคำตอบพร้อมกัน')
       : 'ส่งแล้ว ' + next.submittedCount + ' จาก ' + next.playerCount + ' คน';
     if ($('progress').textContent !== progress) $('progress').textContent = progress;
+    if (!entered && next.hasSubmitted && !previous.hasSubmitted) focusGame($('answer-status'));
     updateDraft();
   } else if (next.phase === 'revealed') {
     $('result-question').textContent = next.question;
-    if (previous?.phase !== 'revealed' || previous.roundId !== next.roundId) {
+    $('answer-timeout').hidden = next.hasSubmitted || next.deadline === null || next.serverNow < next.deadline;
+    const entered = previous?.phase !== 'revealed' || previous.roundId !== next.roundId;
+    let dealing = false;
+    if (entered) {
       $('answers').classList.toggle('is-swap', Boolean(next.swapRound));
       const arrived = previous?.phase === 'answering' && previous.roundId === next.roundId &&
         !document.hidden && !suppressRevealAnimation;
       const startAt = performance.now() + ((next.dealStartsAt ?? next.serverNow) - next.serverNow);
       const canPlay = next.dealStartsAt == null ? arrived : !document.hidden && performance.now() - startAt < dealDuration;
-      const dealing = canPlay && next.swapRound && next.submittedCount > 0;
+      dealing = canPlay && next.swapRound && next.submittedCount > 0;
       $('revealed').classList.remove('is-dealing');
       $('mail-shuffle').hidden = true;
       $('deal-seals').hidden = true;
       $('deal-seals').classList.remove('seals-gathering');
       $('deal-status').textContent = '';
       $('answers').classList.toggle('just-arrived', arrived && !dealing);
-      $('answers').replaceChildren(...next.answers.map((answer, index) => answerEnvelope(answer, index, next.swapRound)));
+      $('answers').replaceChildren(...next.answers.map((answer, index) => answerEnvelope(answer, index, next.swapRound, next.isReady)));
       if (dealing) playEnvelopeDeal(next, startAt);
       $('empty').textContent = next.swapRound
         ? 'ข้อนี้ไม่มีซองส่งมาถึงคุณ ฟังเพื่อนอ่านแล้วค่อยไปต่อได้เลย'
         : 'รอบนี้ไม่มีคำตอบที่ส่งทัน';
     }
     $('empty').hidden = next.answers.length !== 0;
-    $('conversation-prompt').hidden = next.swapRound || next.answers.length === 0;
+    syncRevealControls();
     $('ready').textContent = next.isReady ? 'ยกเลิกความพร้อม' : 'พร้อมไปต่อ';
     $('ready').setAttribute('aria-pressed', String(next.isReady));
     const count = next.readyCount + '/' + next.playerCount;
     if ($('ready-count').textContent !== count) $('ready-count').textContent = count;
     const readyStatus = 'พร้อมแล้ว ' + next.readyCount + ' จาก ' + next.playerCount + ' คน';
     if ($('ready-status').textContent !== readyStatus) $('ready-status').textContent = readyStatus;
+    if (entered) {
+      if (dealing) focusGame($('result-question'));
+      else focusReveal();
+    }
     suppressRevealAnimation = false;
   } else {
     const complete = next.unlockedModes.length === 0;
@@ -388,8 +445,13 @@ function render(next) {
     $('mode-instructions').textContent = complete ? 'เล่นครบ 3 ข้อแล้ว โหมดอื่น ๆ ยังล็อกอยู่ในตัวทดลอง'
       : next.isHost ? 'เลือกโหมดให้ทั้งวง' : 'รอคนสร้างห้องเลือกโหมด';
     $('mode-options').hidden = complete;
+    $('finish-home').hidden = !complete;
     renderModes(next, 'mode-options', next.isHost);
     renderModes(next, 'locked-modes', false);
+    if (previous?.phase !== 'modes') {
+      $('other-modes').open = false;
+      focusGame($('modes-title'));
+    }
   }
 }
 
@@ -461,16 +523,28 @@ async function mutate(button, action, { reconcile = false, reportError = notice 
 
 function readNickname(input, reportError) {
   const name = input.value.trim();
-  if (name && [...name].length <= 20) return name;
-  reportError('กรอกชื่อเล่นความยาว 1–20 ตัวอักษร');
+  if (name && countCharacters(name) <= nicknameLimit && !/\p{Cc}/u.test(name)) return name;
+  reportError('กรอกชื่อเล่นความยาว 1–' + nicknameLimit + ' ตัวอักษร');
   input.focus();
 }
 
-function hostNameError(message = '') {
-  $('host-name-error').textContent = message;
-  $('host-name-error').hidden = !message;
+function fieldMessage(input, error, message) {
+  if (error.textContent !== message) error.textContent = message;
+  error.hidden = !message;
+  if (message) input.setAttribute('aria-invalid', 'true');
+  else input.removeAttribute('aria-invalid');
 }
 
+function hostNameError(message = '') {
+  fieldMessage($('host-nickname'), $('host-name-error'), message);
+}
+
+function joinNameError(message = '') {
+  fieldMessage($('nickname'), $('join-name-error'), message);
+}
+
+$('host-nickname').addEventListener('input', () => hostNameError());
+$('nickname').addEventListener('input', () => joinNameError());
 const hostNameDialog = $('host-name-dialog');
 $('create').onclick = () => {
   void startOpeningMusic();
@@ -512,8 +586,9 @@ $('invite-toggle').onclick = () => {
 
 $('join-form').onsubmit = event => {
   event.preventDefault();
-  const name = readNickname($('nickname'), notice);
+  const name = readNickname($('nickname'), joinNameError);
   if (!name) return;
+  joinNameError();
   void startOpeningMusic();
   void mutate($('join'), async () => {
     const keyName = storageKey + ':join';
@@ -526,6 +601,39 @@ $('join-form').onsubmit = event => {
     token = room.token;
     sessionStorage.setItem(storageKey, token);
   });
+};
+
+$('recover').onclick = () => {
+  if (!recoveryKey) return;
+  void startOpeningMusic();
+  return mutate($('recover'), async () => {
+    const recovered = await request(roomPath + '/recover', { method: 'POST', data: { joinKey: recoveryKey } });
+    token = recovered.token;
+    sessionStorage.setItem(storageKey, token);
+    sessionStorage.setItem(storageKey + ':join', recoveryKey);
+    recoveryKey = undefined;
+  });
+};
+
+$('cancel-recover').onclick = () => {
+  if (pending) return;
+  recoveryKey = undefined;
+  $('recover-seat').hidden = true;
+  $('join-form').hidden = false;
+  notice();
+  $('nickname').focus();
+};
+
+$('copy-seat-link').onclick = async () => {
+  const field = $('seat-link');
+  try {
+    await navigator.clipboard.writeText(field.value);
+    $('seat-link-status').textContent = 'คัดลอกลิงก์กลับเข้าที่นั่งแล้ว';
+    $('copy-seat-link').textContent = 'คัดลอกแล้ว';
+  } catch {
+    field.focus();
+    field.select();
+  }
 };
 
 $('copy').onclick = async () => {
@@ -549,10 +657,13 @@ $('lobby-ready').onclick = () => mutate($('lobby-ready'), async () => {
   }));
 });
 
-$('ready').onclick = () => mutate($('ready'), async () => {
+$('ready').onclick = () => {
+  if ($('ready').closest('.ready-bar').hidden || $('revealed').classList.contains('is-dealing')) return;
   const data = { roundId: state.roundId, isReady: !state.isReady };
-  render(await request(roomPath + '/ready', { method: 'POST', data }));
-});
+  return mutate($('ready'), async () => {
+    render(await request(roomPath + '/ready', { method: 'POST', data }));
+  });
+};
 
 $('draft').addEventListener('input', updateDraft);
 $('answer-form').onsubmit = (event) => {
@@ -595,5 +706,10 @@ setInterval(updateClock, 200);
 if (token) void poll();
 else {
   show(code ? 'join-screen' : 'home');
+  if (recoveryKey) {
+    $('recover-seat').hidden = false;
+    $('join-form').hidden = true;
+    focusGame($('recover'));
+  }
   if (!code) void startOpeningMusic(true);
 }
