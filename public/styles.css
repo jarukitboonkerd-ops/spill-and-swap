@@ -642,6 +642,8 @@ main:has(#lobby:not([hidden]), #join-screen:not([hidden])) > header {
 }
 #round-stage.round-first {
   --question-envelope-height: clamp(88px, 28vw, 108px);
+  --question-pocket-tuck: calc(var(--question-envelope-height) * .65);
+  --question-paper-rise: calc(var(--question-envelope-height) * .3);
   position: relative;
   isolation: isolate;
   display: flex;
@@ -654,25 +656,34 @@ main:has(#lobby:not([hidden]), #join-screen:not([hidden])) > header {
 .round-first #round-intro { position: absolute; inset: 14px 0 auto; }
 .round-first #round-envelope {
   position: absolute;
+  /* Share the stage's stacking context so the front can cover the question. */
+  isolation: auto;
   inset: auto 0 0;
   width: min(94%, 248px);
   height: var(--question-envelope-height);
   aspect-ratio: auto;
   margin-inline: auto;
 }
+.round-first .spill-front {
+  clip-path: none;
+  mask:
+    linear-gradient(to bottom left, transparent 49.7%, #000 50.3%) left top / 50.1% 57% no-repeat,
+    linear-gradient(to bottom right, transparent 49.7%, #000 50.3%) right top / 50.1% 57% no-repeat,
+    linear-gradient(#000, #000) bottom / 100% 43.2% no-repeat;
+}
 .round-first #question {
   position: relative;
   z-index: 1;
   width: min(81%, 216px);
-  margin: 0 auto calc(var(--question-envelope-height) - 30px);
-  padding: 13px 13px 37px;
+  margin: 0 auto calc(var(--question-envelope-height) - var(--question-pocket-tuck));
+  padding: 13px 13px calc(var(--question-pocket-tuck) + 7px);
   border-radius: 5px 5px 0 0;
   background: #fff7e1;
   color: #342138;
   font: 700 clamp(17px, 4.5vw, 20px)/1.55 "Noto Serif Thai", Thonburi, serif;
   overflow-wrap: anywhere;
 }
-.round-first:not(.round-counting) .spill-flap { z-index: 0; transform: scaleY(-.72); }
+.round-first:not(.round-counting) .spill-fold { z-index: 0; transform: scaleY(-.72); }
 .round-first:not(.round-counting) .round-seal { opacity: 0; }
 #answering.is-submitted .round-first { min-height: 0; }
 #answering.is-submitted .round-first #question {
@@ -687,12 +698,12 @@ main:has(#lobby:not([hidden]), #join-screen:not([hidden])) > header {
 .round-compact.round-counting { padding: 24px 0; }
 @media (prefers-reduced-motion: no-preference) {
   #player-icons li { animation: roster-arrive 220ms ease-out both; }
-  .round-opening .spill-flap { animation: spill-invite-flap 265ms cubic-bezier(.35,0,.3,1) both; }
+  .round-opening .spill-fold { animation: spill-invite-flap 265ms cubic-bezier(.35,0,.3,1) both; }
   .round-opening #question { animation: round-paper 430ms 130ms cubic-bezier(.16,1,.3,1) both; }
 }
 @keyframes roster-arrive { from { opacity: 0; transform: translateY(5px); } }
 @keyframes round-paper {
-  from { transform: translateY(85%); clip-path: inset(0 0 100%); }
+  from { transform: translateY(var(--question-paper-rise)); clip-path: inset(0 0 100%); }
   to { transform: none; clip-path: inset(0); }
 }
 :is(#game-guide, #host-name-dialog) {
