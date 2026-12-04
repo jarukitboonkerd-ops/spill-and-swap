@@ -1,18 +1,31 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { decks, legacyBasicQuestions } from '../questions.mjs';
 import { createRoomStore } from '../room.mjs';
 
-function fixture() {
+function fixture({ swap = false } = {}) {
   let now = 1000;
+  const rooms = new Map();
   const store = createRoomStore({
     now: () => now,
     shuffle: (answers) => answers.reverse(),
+    rooms,
   });
   const { code, token: host } = store.createRoom();
+  if (!swap) {
+    delete rooms.get(code).swapStarter;
+    delete rooms.get(code).basicQuestions;
+    delete rooms.get(code).requireLobbyReady;
+  }
   const { token: guest } = store.join(code, '1'.repeat(32));
   const state = (token = host) => store.read(code, token);
   const tick = (ms) => { now += ms; };
-  const start = () => { const id = store.start(code, host).roundId; tick(3000); return id; };
+  const start = () => {
+    if (swap) store.setLobbyReady(code, host, true);
+    const round = swap ? store.setLobbyReady(code, guest, true) : store.start(code, host);
+    tick(3000);
+    return round.roundId;
+  };
   return { store, code, host, guest, state, start, tick, expire: () => { now += 60_000; } };
 }
 
@@ -67,17 +80,19 @@ test('rejects duplicate, invalid and stale submissions while retaining duplicate
   assert.equal(state().submittedCount, 0);
 });
 
-test('unanimous readiness advances five basic questions before unlocking the next modes', () => {
-  const { store, code, host, guest, state, start, tick } = fixture();
+test('unanimous readiness advances three starter questions before unlocking the next modes', () => {
+  const { store, code, host, guest, state, start, tick } = fixture({ swap: true });
   assert.deepEqual(state().unlockedModes, ['basic']);
   const questions = new Set();
   let id = start();
-  for (let number = 1; number <= 5; number += 1) {
+  for (let number = 1; number <= 3; number += 1) {
     assert.equal(state().questionNumber, number);
+    assert.equal(state().question, decks.basic[number - 1]);
     questions.add(state().question);
     store.submit(code, host, id, 'หนึ่ง');
     store.submit(code, guest, id, 'สอง');
-    assert.deepEqual(state().answers, ['สอง', 'หนึ่ง']);
+    assert.deepEqual(state().answers, ['สอง']);
+    assert.deepEqual(state(guest).answers, ['หนึ่ง']);
     store.ready(code, host, id, true);
     store.ready(code, host, id, true);
     assert.equal(state(guest).readyCount, 1);
@@ -94,7 +109,7 @@ test('unanimous readiness advances five basic questions before unlocking the nex
     id = state().roundId;
     tick(3000);
   }
-  assert.equal(questions.size, 5);
+  assert.equal(questions.size, 3);
   assert.equal(state().phase, 'modes');
   assert.deepEqual(state().unlockedModes, ['basic', 'memories', 'multiverse']);
   assert.throws(() => store.selectMode(code, guest, 'memories'), { status: 403 });
@@ -103,6 +118,18 @@ test('unanimous readiness advances five basic questions before unlocking the nex
   assert.equal(state(guest).mode, 'multiverse');
   assert.equal(state().questionNumber, 1);
   assert.equal(state().phase, 'answering');
+  assert.equal(state().swapRound, undefined);
+});
+
+test('an incomplete starter round deals the submitted answer to another player', () => {
+  const { store, code, host, guest, state, start, expire } = fixture({ swap: true });
+  const id = start();
+  store.submit(code, host, id, 'ของโฮสต์');
+  assert.equal(state(guest).answers, null);
+  expire();
+  assert.deepEqual(state().answers, []);
+  assert.deepEqual(state(guest).answers, ['ของโฮสต์']);
+  assert.deepEqual(state(guest).answers, ['ของโฮสต์']);
 });
 
 test('server reserves three seconds before opening and sixty seconds to answer', () => {
@@ -116,14 +143,35 @@ test('server reserves three seconds before opening and sixty seconds to answer',
   assert.equal(store.submit(code, host, round.roundId, 'on time').hasSubmitted, true);
 });
 
+test('lobby readiness updates each player and starts the clock only once with at least two players', () => {
+  const store = createRoomStore({ now: () => 1000 });
+  const { code, token: host } = store.createRoom();
+  assert.equal(store.setLobbyReady(code, host, true).phase, 'lobby');
+  const { token: guest } = store.join(code, '1'.repeat(32), 'พลอย');
+  assert.deepEqual(store.read(code, guest).lobbyReady, [true, false]);
+  assert.throws(() => store.start(code, host), { status: 409 });
+  assert.deepEqual(store.setLobbyReady(code, host, false).lobbyReady, [false, false]);
+  assert.equal(store.setLobbyReady(code, guest, true).phase, 'lobby');
+  const round = store.setLobbyReady(code, host, true);
+  assert.equal(round.phase, 'answering');
+  assert.equal(round.answerStartsAt, 4000);
+  assert.equal(round.readyCount, 0);
+  assert.equal(round.lobbyReady, undefined);
+  assert.equal(store.setLobbyReady(code, host, true).roundId, round.roundId);
+});
+
 test('a stored round without a countdown keeps its original deadline', () => {
   const rooms = new Map();
   const store = createRoomStore({rooms, now: () => 1000});
   const {code, token} = store.createRoom();
-  store.start(code, token);
   const state = rooms.get(code);
+  delete state.requireLobbyReady;
+  store.start(code, token);
   state.deadline = 61_000;
   delete state.answerStartsAt;
+  delete state.basicQuestions;
+  delete state.swapStarter;
   assert.equal(store.read(code, token).answerStartsAt, 1000);
+  assert.equal(store.read(code, token).question, legacyBasicQuestions[0]);
   assert.equal(store.submit(code, token, 1, 'existing room').hasSubmitted, true);
 });

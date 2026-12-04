@@ -7,6 +7,7 @@ import { handleRoom, maxBodyBytes, parseBody, roomPage, roomRoute } from './room
 const assets = new Map([
   ['/qr-encoder.mjs', [new URL(import.meta.resolve('qrcode-generator')), 'text/javascript']],
   ['/', [new URL('./public/index.html', import.meta.url), 'text/html']],
+  ['/game-audio.mjs', [new URL('./public/game-audio.mjs', import.meta.url), 'text/javascript']],
   ['/app.js', [new URL('./public/app.js', import.meta.url), 'text/javascript']],
   ['/styles.css', [new URL('./public/styles.css', import.meta.url), 'text/css']],
 ]);
@@ -19,7 +20,7 @@ function json(response, status, data) {
   response.end(JSON.stringify(data));
 }
 
-async function body(request) {
+async function body(request, { allowEmpty = false } = {}) {
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
@@ -27,6 +28,7 @@ async function body(request) {
     if (size <= maxBodyBytes) chunks.push(chunk);
   }
   if (size > maxBodyBytes) throw new RoomError(413, 'ข้อมูลยาวเกินกำหนด');
+  if (allowEmpty && size === 0) return {};
   return parseBody(Buffer.concat(chunks).toString('utf8'));
 }
 
@@ -49,7 +51,8 @@ export function createServer({ store = createRoomStore() } = {}) {
       }
 
       if (method === 'POST' && path === '/api/rooms') {
-        json(response, 201, store.createRoom());
+        const { name } = await body(request, { allowEmpty: true });
+        json(response, 201, store.createRoom(undefined, name));
         return;
       }
 

@@ -1,7 +1,11 @@
+import { createGameAudio } from './game-audio.mjs?v=lobby-invitation';
+
 const $ = (id) => document.getElementById(id);
-const code = location.pathname.match(/^\/room\/([0-9a-f]{16})$/)?.[1];
-const storageKey = 'friends:' + code;
-const roomPath = '/api/rooms/' + code;
+const audio = createGameAudio();
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let code = location.pathname.match(/^\/room\/([0-9a-f]{16})$/)?.[1];
+let storageKey = 'friends:' + code;
+let roomPath = '/api/rooms/' + code;
 const screens = ['home', 'join-screen', 'lobby', 'answering', 'revealed', 'modes'];
 let token = code ? sessionStorage.getItem(storageKey) : null;
 let state;
@@ -13,9 +17,32 @@ let pollTimer;
 let endsAt = 0;
 let opensAt = 0;
 let suppressRevealAnimation = false;
+let openingInvite = false;
+const muteKey = 'spill-and-swap:muted';
+let soundMuted = false;
+try { soundMuted = localStorage.getItem(muteKey) === 'true'; } catch {}
+
+function syncAudio() {
+  const button = $('audio-toggle');
+  button.setAttribute('aria-pressed', String(audio.enabled));
+  button.title = audio.enabled ? 'ปิดเสียง' : 'เปิดเสียง';
+  if (state?.phase === 'answering') updateClock();
+  else audio.setScene($('home').hidden ? state?.phase : 'home');
+}
+
+async function startOpeningMusic(automatic = false) {
+  if (soundMuted || document.hidden || audio.enabled) return;
+  try {
+    if (await audio.enable({ automatic })) syncAudio();
+  } catch {
+    // The sound button remains available if this browser declines playback.
+  }
+}
 
 function show(screen) {
   for (const id of screens) $(id).hidden = id !== screen;
+  $('guide-launch').hidden = screen !== 'lobby' && screen !== 'join-screen';
+  if ($('guide-launch').hidden && $('game-guide').open) $('game-guide').close();
 }
 
 function notice(message = '') {
@@ -53,14 +80,28 @@ function updateClock() {
   const now = performance.now();
   const lead = Math.max(0, Math.ceil((opensAt - now) / 1000));
   const remaining = Math.max(0, Math.min(60, (endsAt - now) / 1000));
-  const clock = lead ? String(lead) : Math.ceil(remaining) + ' วินาที';
+  const stage = $('round-stage');
+  if (!lead && stage.classList.contains('round-counting') && state.roundId === 1 && !document.hidden) {
+    stage.classList.add('round-opening');
+    audio.countdown(state.roundId, 0);
+  }
+  stage.classList.toggle('round-counting', lead > 0);
+  $('round-intro').hidden = !lead;
+  $('round-envelope').hidden = !lead && state.roundId !== 1;
+  const digit = state.roundId === 1 ? $('round-number') : $('round-intro');
+  const countdown = state.roundId === 1 ? String(lead) : 'ข้อถัดไป · ' + lead;
+  if (lead && digit.textContent !== countdown) digit.textContent = countdown;
+  $('clock').hidden = lead > 0;
+  const clock = Math.ceil(remaining) + ' วินาที';
   if ($('clock').textContent !== clock) $('clock').textContent = clock;
-  $('clock').classList.toggle('countdown', lead > 0);
   $('time-bar').hidden = lead > 0;
   $('time-bar').value = remaining;
   $('question').hidden = lead > 0;
   $('answer-form').hidden = lead > 0 || state.hasSubmitted;
-  $('progress').hidden = lead > 0;
+  $('answer-status').hidden = lead > 0;
+  audio.setScene(remaining > 0 ? 'answering' : undefined);
+  if (lead && state.roundId === 1) audio.countdown(state.roundId, lead);
+  else audio.tick(state.roundId, Math.ceil(remaining));
 }
 
 function renderModes(next, id, canSelect) {
@@ -96,17 +137,87 @@ function renderModes(next, id, canSelect) {
   }));
 }
 
-async function drawInviteQr(url) {
+async function drawInviteQr(url, animate) {
+  const envelope = $('invite-envelope');
+  const image = $('invite-qr-image');
   try {
     const { default: qrCode } = await import('/qr-encoder.mjs');
     const qr = qrCode(0, 'M');
     qr.addData(url);
     qr.make();
-    $('invite-qr-image').src = qr.createDataURL(6, 24);
-    $('invite-qr').hidden = false;
+    image.src = qr.createDataURL(6, 24);
+    await image.decode();
+    envelope.classList.toggle('invite-opening', animate);
+    envelope.hidden = false;
   } catch {
-    $('invite-qr').hidden = true;
+    envelope.hidden = true;
   }
+}
+
+function answerEnvelope(answer, index, swapRound) {
+  const item = $('answer-envelope').content.firstElementChild.cloneNode(true);
+  const button = item.querySelector('.mail-envelope');
+  const slot = item.querySelector('.mail-slot');
+  const paper = slot.firstElementChild;
+  slot.id = 'answer-paper-' + (index + 1);
+  button.setAttribute('aria-controls', slot.id);
+  const number = item.querySelector('.mail-number');
+  const envelopeName = 'ซอง ' + String(index + 1).padStart(2, '0');
+  number.textContent = envelopeName;
+  number.hidden = swapRound;
+  button.setAttribute('aria-label', swapRound ? 'เปิดซองจดหมาย' : 'เปิด' + envelopeName);
+
+  button.onclick = () => {
+    if (!slot.hidden) return;
+    paper.textContent = answer;
+    slot.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    button.setAttribute('aria-disabled', 'true');
+
+    if (reduceMotion.matches || typeof slot.animate !== 'function') return;
+    const rise = slot.getBoundingClientRect().height;
+    const timing = { duration: 360, delay: 125, easing: 'cubic-bezier(.22,.65,.25,1)', fill: 'backwards' };
+    item.classList.add('mail-opening');
+    // Keep the paper full-sized while the pocket masks the part still inside.
+    slot.animate([{ height: '0px' }, { height: rise + 'px' }], timing);
+    paper.animate([{ transform: 'translateY(var(--paper-tuck))' }, { transform: 'none' }], timing);
+  };
+  return item;
+}
+
+function playEnvelopeDeal(roundId, submittedCount) {
+  const scene = $('mail-shuffle');
+  const revealed = $('revealed');
+  const spreads = [-32, 32, -22, 22, -13, 13];
+  const count = reduceMotion.matches ? 1 : Math.min(submittedCount, spreads.length);
+  const envelopes = spreads.slice(0, count).map((spread, index) => {
+    const envelope = document.createElement('div');
+    envelope.className = 'mail mail-envelope mail-shuffle-piece';
+    envelope.style.setProperty('--spread', `${spread}%`);
+    envelope.style.setProperty('--turn', `${spread / 2}deg`);
+    envelope.style.setProperty('--stack-offset', `${index * 2}px`);
+    for (const part of ['mail-flap', 'mail-pocket', 'mail-seal']) {
+      const span = document.createElement('span');
+      span.className = part;
+      envelope.append(span);
+    }
+    return envelope;
+  });
+  scene.replaceChildren(...envelopes);
+  scene.hidden = false;
+  revealed.classList.add('is-dealing');
+  $('deal-status').textContent = 'กำลังสับซอง';
+
+  const animations = scene.getAnimations?.({ subtree: true }) ?? [];
+  void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+    if (state?.phase !== 'revealed' || state.roundId !== roundId) return;
+    revealed.classList.remove('is-dealing');
+    $('answers').classList.add('just-arrived');
+    scene.hidden = true;
+    scene.replaceChildren();
+    $('deal-status').textContent = 'ได้รับซองแล้ว';
+    if (!document.hidden) audio.reveal();
+  });
 }
 
 function render(next) {
@@ -117,56 +228,105 @@ function render(next) {
   const modeLabel = next.modes.find((mode) => mode.id === next.mode).label;
   $('round').textContent = modeLabel + ' · ' + next.questionNumber + '/' + next.questionCount;
   show(next.phase);
+  if (next.phase !== 'answering') audio.setScene(next.phase);
+  if (next.phase === 'revealed' && previous?.phase === 'answering' &&
+      previous.roundId === next.roundId && !suppressRevealAnimation && next.answers.length && !next.swapRound) {
+    audio.reveal();
+  }
 
   if (next.phase === 'lobby') {
     if (previous?.phase !== 'lobby') {
+      $('guide-open-text').textContent = next.swapRound
+        ? 'อ่านซองที่ได้รับให้วงฟัง แล้วลองเดาว่าใครเขียน'
+        : 'อ่านคำตอบของวงโดยซ่อนชื่อคนเขียน';
       const invite = location.origin + '/room/' + code;
+      $('lobby-title').textContent = next.isHost ? 'รอเพื่อนเข้าห้อง' : 'เข้าห้องแล้ว';
+      $('invite-panel').open = next.isHost;
       $('invite').value = invite;
-      void drawInviteQr(invite);
+      void drawInviteQr(invite, next.isHost && openingInvite);
+      if (openingInvite || previous == null) $('lobby-title').focus({ preventScroll: true });
+      openingInvite = false;
     }
     if (previous?.phase !== 'lobby' || previous.playerCount !== next.playerCount) {
       $('players').textContent = 'เข้าห้องแล้ว ' + next.playerCount + ' คน';
       const icons = $('player-icons');
       if (previous?.phase !== 'lobby') icons.replaceChildren();
-      const count = Math.min(next.playerCount, 24);
-      while (icons.childElementCount < count) icons.append(document.createElement('span'));
+      const names = next.playerNames ?? Array.from({ length: next.playerCount }, (_, index) =>
+        index === 0 ? 'โฮสต์' : 'เพื่อน ' + index);
+      names.slice(icons.childElementCount).forEach(name => {
+        const item = document.createElement('li');
+        const label = document.createElement('span');
+        const status = document.createElement('span');
+        label.className = 'lobby-player-name';
+        label.textContent = name;
+        status.className = 'sr-only lobby-player-status';
+        item.append(label, status);
+        icons.append(item);
+      });
     }
-    $('start').hidden = !next.isHost;
-    $('wait-for-host').hidden = next.isHost;
+    const usesReady = Array.isArray(next.lobbyReady);
+    $('start').hidden = usesReady || !next.isHost;
+    $('lobby-ready-controls').hidden = !usesReady;
+    if (usesReady) {
+      next.lobbyReady.forEach((ready, index) => {
+        const player = $('player-icons').children[index];
+        const value = String(ready);
+        if (player.dataset.ready === value) return;
+        player.dataset.ready = value;
+        player.querySelector('.lobby-player-status').textContent = ready ? 'พร้อมแล้ว' : 'ยังไม่พร้อม';
+      });
+      const count = next.playerCount < 2
+        ? 'รอเพื่อนเข้าห้องอีก 1 คน'
+        : 'พร้อม ' + next.readyCount + ' จาก ' + next.playerCount + ' คน';
+      if ($('lobby-ready-count').textContent !== count) $('lobby-ready-count').textContent = count;
+      $('lobby-ready').textContent = next.isReady ? 'ยกเลิกพร้อม' : 'พร้อม';
+      $('lobby-ready').setAttribute('aria-pressed', String(next.isReady));
+    }
+    $('guest-wait-status').textContent = usesReady ? 'รอทุกคนพร้อม' : 'รอโฮสต์เริ่มเกม';
+    $('guest-wait').hidden = next.isHost;
     renderModes(next, 'lobby-modes', false);
   } else if (next.phase === 'answering') {
+    if (previous?.roundId !== next.roundId) {
+      $('round-stage').className = next.roundId === 1 ? 'round-first' : 'round-compact';
+      $('round-intro').textContent = 'กำลังเปิดซองโจทย์';
+    }
     if (previous?.roundId !== next.roundId && !document.hidden) suppressRevealAnimation = false;
     endsAt = performance.now() + Math.max(0, next.deadline - next.serverNow);
     opensAt = performance.now() + ((next.answerStartsAt ?? next.deadline - 60_000) - next.serverNow);
     $('question').textContent = next.question;
     $('sent').hidden = !next.hasSubmitted;
     updateClock();
-    $('progress').textContent = 'ส่งแล้ว ' + next.submittedCount + ' จาก ' + next.playerCount + ' คน';
+    const waiting = next.playerCount - next.submittedCount;
+    const progress = next.hasSubmitted
+      ? (waiting ? 'รออีก ' + waiting + ' คนส่งคำตอบ' : 'กำลังเปิดคำตอบพร้อมกัน')
+      : 'ส่งแล้ว ' + next.submittedCount + ' จาก ' + next.playerCount + ' คน';
+    if ($('progress').textContent !== progress) $('progress').textContent = progress;
     updateDraft();
   } else if (next.phase === 'revealed') {
     $('result-question').textContent = next.question;
     if (previous?.phase !== 'revealed' || previous.roundId !== next.roundId) {
-      $('answers').replaceChildren(...next.answers.map((answer, index) => {
-        const item = document.createElement('li');
-        const number = document.createElement('span');
-        number.className = 'card-number';
-        number.textContent = 'ใบ ' + (index + 1);
-        const content = document.createElement('div');
-        content.textContent = answer;
-        item.append(number, content);
-        if (previous?.phase === 'answering' && !document.hidden &&
-            !suppressRevealAnimation) {
-          item.classList.add('reveal-card');
-          item.style.animationDelay = Math.min(index * 65, 450) + 'ms';
-        }
-        return item;
-      }));
+      $('answers').classList.toggle('is-swap', Boolean(next.swapRound));
+      const arrived = previous?.phase === 'answering' && previous.roundId === next.roundId &&
+        !document.hidden && !suppressRevealAnimation;
+      const dealing = arrived && next.swapRound && next.answers.length > 0;
+      $('revealed').classList.remove('is-dealing');
+      $('mail-shuffle').hidden = true;
+      $('deal-status').textContent = '';
+      $('answers').classList.toggle('just-arrived', arrived && !dealing);
+      $('answers').replaceChildren(...next.answers.map((answer, index) => answerEnvelope(answer, index, next.swapRound)));
+      if (dealing) playEnvelopeDeal(next.roundId, next.submittedCount);
+      $('empty').textContent = next.swapRound
+        ? 'ข้อนี้ไม่มีซองส่งมาถึงคุณ ฟังเพื่อนอ่านแล้วค่อยไปต่อได้เลย'
+        : 'รอบนี้ไม่มีคำตอบที่ส่งทัน';
     }
     $('empty').hidden = next.answers.length !== 0;
+    $('conversation-prompt').hidden = next.swapRound || next.answers.length === 0;
     $('ready').textContent = next.isReady ? 'ยกเลิกความพร้อม' : 'พร้อมไปต่อ';
     $('ready').setAttribute('aria-pressed', String(next.isReady));
-    const count = 'พร้อมแล้ว ' + next.readyCount + ' จาก ' + next.playerCount + ' คน';
+    const count = next.readyCount + '/' + next.playerCount;
     if ($('ready-count').textContent !== count) $('ready-count').textContent = count;
+    const readyStatus = 'พร้อมแล้ว ' + next.readyCount + ' จาก ' + next.playerCount + ' คน';
+    if ($('ready-status').textContent !== readyStatus) $('ready-status').textContent = readyStatus;
     suppressRevealAnimation = false;
   } else {
     $('mode-instructions').textContent = next.isHost ? 'เลือกโหมดให้ทั้งวง' : 'รอคนสร้างห้องเลือกโหมด';
@@ -177,7 +337,7 @@ function render(next) {
 
 function pollDelay() {
   if (document.hidden) return 10_000;
-  return state?.phase === 'answering' ? 500 : 2000;
+  return state?.phase === 'answering' || state?.phase === 'lobby' ? 500 : 2000;
 }
 
 async function poll() {
@@ -200,6 +360,7 @@ async function poll() {
     if (error.status === 403 || error.status === 404) {
       token = null;
       state = undefined;
+      audio.setScene();
       sessionStorage.removeItem(storageKey);
       $('round').hidden = true;
       show('join-screen');
@@ -213,7 +374,7 @@ async function poll() {
   }
 }
 
-async function mutate(button, action, { reconcile = false } = {}) {
+async function mutate(button, action, { reconcile = false, reportError = notice } = {}) {
   if (pending) return;
   pending = true;
   revision += 1;
@@ -222,7 +383,7 @@ async function mutate(button, action, { reconcile = false } = {}) {
   try {
     await action();
   } catch (error) {
-    notice(error.status ? error.message : 'เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง');
+    reportError(error.status ? error.message : 'เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง');
     if (reconcile && token) {
       try {
         render(await request(roomPath));
@@ -240,23 +401,69 @@ async function mutate(button, action, { reconcile = false } = {}) {
   }
 }
 
-$('create').onclick = () => mutate($('create'), async () => {
-  const room = await request('/api/rooms', { method: 'POST' });
-  sessionStorage.setItem('friends:' + room.code, room.token);
-  location.assign('/room/' + room.code);
-});
+function readNickname(input, reportError) {
+  const name = input.value.trim();
+  if (name && [...name].length <= 20) return name;
+  reportError('กรอกชื่อเล่นความยาว 1–20 ตัวอักษร');
+  input.focus();
+}
 
-$('join').onclick = () => mutate($('join'), async () => {
-  const keyName = storageKey + ':join';
-  let joinKey = sessionStorage.getItem(keyName);
-  if (!joinKey) {
-    joinKey = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
-    sessionStorage.setItem(keyName, joinKey);
-  }
-  const room = await request(roomPath + '/join', { method: 'POST', data: { joinKey } });
-  token = room.token;
-  sessionStorage.setItem(storageKey, token);
-});
+function hostNameError(message = '') {
+  $('host-name-error').textContent = message;
+  $('host-name-error').hidden = !message;
+}
+
+const hostNameDialog = $('host-name-dialog');
+$('create').onclick = () => {
+  void startOpeningMusic();
+  hostNameError();
+  hostNameDialog.showModal();
+};
+$('close-host-name').onclick = () => hostNameDialog.close();
+hostNameDialog.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
+$('host-name-form').onsubmit = event => {
+  event.preventDefault();
+  const name = readNickname($('host-nickname'), hostNameError);
+  if (!name || pending) return;
+  const button = $('confirm-create');
+  hostNameError();
+  button.textContent = 'กำลังสร้างห้อง…';
+  $('close-host-name').disabled = true;
+  void mutate(button, async () => {
+    const room = await request('/api/rooms', { method: 'POST', data: { name } });
+    openingInvite = true;
+    code = room.code;
+    storageKey = 'friends:' + code;
+    roomPath = '/api/rooms/' + code;
+    token = room.token;
+    sessionStorage.setItem(storageKey, token);
+    history.pushState(null, '', '/room/' + code);
+    hostNameDialog.close();
+  }, { reportError: hostNameError }).finally(() => {
+    button.textContent = 'สร้างห้อง';
+    $('close-host-name').disabled = false;
+  });
+};
+
+$('guide-launch').onclick = () => $('game-guide').showModal();
+
+$('join-form').onsubmit = event => {
+  event.preventDefault();
+  const name = readNickname($('nickname'), notice);
+  if (!name) return;
+  void startOpeningMusic();
+  void mutate($('join'), async () => {
+    const keyName = storageKey + ':join';
+    let joinKey = sessionStorage.getItem(keyName);
+    if (!joinKey) {
+      joinKey = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+      sessionStorage.setItem(keyName, joinKey);
+    }
+    const room = await request(roomPath + '/join', { method: 'POST', data: { joinKey, name } });
+    token = room.token;
+    sessionStorage.setItem(storageKey, token);
+  });
+};
 
 $('copy').onclick = async () => {
   try {
@@ -271,6 +478,12 @@ $('copy').onclick = async () => {
 
 $('start').onclick = () => mutate($('start'), async () => {
   render(await request(roomPath + '/start', { method: 'POST' }));
+});
+
+$('lobby-ready').onclick = () => mutate($('lobby-ready'), async () => {
+  render(await request(roomPath + '/lobby-ready', {
+    method: 'POST', data: { isReady: !state.isReady },
+  }));
 });
 
 $('ready').onclick = () => mutate($('ready'), async () => {
@@ -288,10 +501,36 @@ $('answer-form').onsubmit = (event) => {
   }, { reconcile: true });
 };
 
+$('audio-toggle').onclick = async () => {
+  const button = $('audio-toggle');
+  button.disabled = true;
+  try {
+    await audio.toggle();
+    soundMuted = !audio.enabled;
+    syncAudio();
+    try { localStorage.setItem(muteKey, String(soundMuted)); } catch {}
+  } catch {
+    notice('เปิดเสียงไม่ได้ ลองแตะอีกครั้ง');
+  } finally {
+    button.disabled = false;
+  }
+};
+
+window.addEventListener('popstate', () => location.reload());
+
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) suppressRevealAnimation = true;
-  else void poll();
+  if (document.hidden) {
+    suppressRevealAnimation = true;
+    audio.setScene();
+  } else {
+    syncAudio();
+    if (!$('home').hidden) void startOpeningMusic(true);
+    void poll();
+  }
 });
 setInterval(updateClock, 200);
 if (token) void poll();
-else show(code ? 'join-screen' : 'home');
+else {
+  show(code ? 'join-screen' : 'home');
+  if (!code) void startOpeningMusic(true);
+}

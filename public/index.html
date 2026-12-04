@@ -5,61 +5,127 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#191728">
   <title>Spill and Swap</title>
-  <link rel="stylesheet" href="/styles.css">
-  <script type="module" src="/app.js"></script>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+Thai:wght@600;700&amp;family=Poiret+One&amp;display=swap">
+  <link rel="stylesheet" href="/styles.css?v=paper-room">
+  <script type="module" src="/app.js?v=paper-room"></script>
 </head>
 <body>
   <main>
-    <header><a href="/">Spill and Swap</a><span id="round" hidden></span></header>
+    <header>
+      <a class="spill-brand" href="/" lang="en" aria-label="Spill and Swap"><span>Spill</span> <em>and</em> <span>Swap</span></a>
+      <button id="guide-launch" class="secondary" type="button" aria-haspopup="dialog" hidden>? วิธีเล่น</button>
+      <button id="audio-toggle" class="secondary" type="button" aria-label="เสียงเกม" aria-pressed="false" title="เปิดเสียง">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor"
+             stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="M3 9h4l5-4v14l-5-4H3z"/>
+          <path class="sound-on" d="M15 9a4 4 0 0 1 0 6m2.8-8.8a8 8 0 0 1 0 11.6"/>
+          <path class="sound-off" d="m16 9 6 6m0-6-6 6"/>
+        </svg>
+      </button>
+      <span id="round" hidden></span>
+    </header>
     <section id="home" hidden>
-      <h1>คำถามเดียว<br>คนละเรื่องเล่า</h1>
-      <p>ชวนเพื่อนเข้าห้อง แล้วตอบพร้อมกันแบบไม่เปิดชื่อ</p>
-      <button id="create">สร้างห้อง</button>
+      <h1 class="spill-brand" lang="en"><span>Spill</span> <em>and</em> <span>Swap</span></h1>
+      <p class="spill-subtitle">เรื่องลับ สลับซอง</p>
+      <div class="spill-stage">
+        <div class="spill-mail">
+          <div class="spill-lining" aria-hidden="true"></div>
+          <div class="spill-fold" aria-hidden="true"></div>
+          <div class="spill-front" aria-hidden="true"></div>
+          <button id="create" class="spill-open" type="button" aria-haspopup="dialog">
+            <span class="spill-wax" aria-hidden="true"></span>
+            <span class="spill-tap">แตะเพื่อสร้างห้อง</span>
+          </button>
+        </div>
+      </div>
+      <p class="spill-caption">เปิดซองไม่เปิดชื่อ</p>
     </section>
     <section id="join-screen" hidden>
-      <h1>เข้าห้อง Spill and Swap</h1>
-      <p>ตอบคำถามเดียวกับเพื่อน แล้วอ่านคำตอบพร้อมกัน</p>
-      <button id="join">เข้าร่วม</button>
+      <h1>เข้าห้อง</h1>
+      <form id="join-form">
+        <label for="nickname">ชื่อเล่นของคุณ</label>
+        <input id="nickname" name="nickname" maxlength="40" placeholder="พิมพ์ชื่อเล่น" autocomplete="nickname" required>
+        <button id="join" class="lobby-primary" type="submit">เข้าห้อง</button>
+      </form>
     </section>
     <section id="lobby" hidden>
-      <h1>รอเพื่อนเข้าห้อง</h1>
+      <h1 id="lobby-title" tabindex="-1">รอเพื่อนเข้าห้อง</h1>
       <p id="players" role="status"></p>
-      <div id="player-icons" aria-hidden="true"></div>
-      <figure id="invite-qr" hidden>
-        <img id="invite-qr-image" alt="QR Code สำหรับเข้าห้องนี้" width="222" height="222">
-        <figcaption>สแกน QR Code เพื่อเข้าห้อง</figcaption>
-      </figure>
-      <label for="invite">ลิงก์สำหรับส่งทางแชต</label>
-      <div class="share">
-        <input id="invite" readonly>
-        <button id="copy" class="secondary">คัดลอก</button>
+      <ul id="player-icons" aria-label="เพื่อนที่เข้าห้องแล้ว"></ul>
+      <div id="lobby-ready-controls" hidden>
+        <p id="lobby-ready-count" role="status"></p>
+        <button id="lobby-ready" class="lobby-primary" type="button" aria-pressed="false">พร้อม</button>
       </div>
-      <button id="start">เริ่มพื้นฐาน 5 ข้อ</button>
-      <p id="wait-for-host">รอคนสร้างห้องเริ่มโหมดพื้นฐาน</p>
+      <div id="guest-wait" hidden>
+        <p id="guest-wait-status">รอโฮสต์เริ่มเกม</p>
+        <div class="spill-mail" aria-hidden="true">
+          <span class="spill-lining"></span><span class="spill-fold"></span>
+          <span class="spill-front"></span><span class="round-seal"></span>
+        </div>
+      </div>
+      <details id="invite-panel">
+        <summary>ชวนเพื่อน</summary>
+        <div id="invite-envelope" class="spill-stage" hidden>
+          <div class="spill-mail is-open">
+            <div class="spill-lining" aria-hidden="true"></div>
+            <div class="spill-note-window">
+              <figure id="invite-qr" class="spill-note">
+                <figcaption>สแกนเข้าห้อง</figcaption>
+                <img id="invite-qr-image" alt="QR Code สำหรับเข้าห้องนี้" width="222" height="222">
+              </figure>
+            </div>
+            <div class="spill-fold" aria-hidden="true"></div>
+            <div class="spill-front" aria-hidden="true"></div>
+          </div>
+        </div>
+        <label for="invite">ลิงก์สำหรับส่งทางแชต</label>
+        <div class="share">
+          <input id="invite" readonly>
+          <button id="copy" class="secondary">คัดลอก</button>
+        </div>
+      </details>
+      <button id="start" class="lobby-primary">เริ่มเกม <span aria-hidden="true">→</span></button>
       <details><summary>โหมดเกม</summary><ul class="mode-list" id="lobby-modes"></ul></details>
     </section>
     <section id="answering" hidden>
+      <div id="round-stage">
+        <p id="round-intro" hidden>กำลังเปิดซองโจทย์</p>
+        <div id="round-envelope" class="spill-mail" hidden>
+          <span class="spill-lining" aria-hidden="true"></span>
+          <span class="spill-fold" aria-hidden="true"></span>
+          <span class="spill-front" aria-hidden="true"></span>
+          <span id="round-number" class="round-seal"></span>
+        </div>
+        <h1 id="question"></h1>
+      </div>
       <div id="clock" class="clock"></div>
       <progress id="time-bar" max="60" value="60" aria-label="เวลาตอบที่เหลือ"></progress>
-      <h1 id="question"></h1>
       <form id="answer-form">
         <label for="draft">คำตอบของคุณ</label>
         <textarea id="draft" rows="4" placeholder="พิมพ์คำตอบที่นี่"></textarea>
         <p class="count" id="length">0 / 500</p>
         <button id="send" type="submit" disabled>ส่งคำตอบ</button>
       </form>
-      <p id="sent" hidden>ส่งคำตอบแล้ว รอเปิดคำตอบพร้อมกัน</p>
-      <p id="progress"></p>
+      <div id="answer-status" role="status" aria-atomic="true">
+        <p id="sent" hidden>ส่งคำตอบแล้ว</p>
+        <p id="progress"></p>
+      </div>
     </section>
     <section id="revealed" hidden>
-      <h1>คำตอบของวง</h1>
-      <p id="result-question"></p>
-      <ol id="answers"></ol>
+      <h1 id="result-question"></h1>
+      <div id="answer-delivery">
+        <ol id="answers" aria-label="ซองคำตอบนิรนาม"></ol>
+        <div id="mail-shuffle" aria-hidden="true" hidden></div>
+      </div>
+      <span id="deal-status" class="sr-only" role="status"></span>
       <p id="empty" hidden>รอบนี้ไม่มีคำตอบที่ส่งทัน</p>
-      <p>คุยกันได้เลย พอพร้อมครบทุกคน เกมจะไปต่อพร้อมกัน</p>
+      <p id="conversation-prompt">อยากฟังเรื่องไหนต่อ? เรียกเลขซองแล้วถามได้เลย</p>
       <div class="ready-bar">
-      <button id="ready" aria-pressed="false">พร้อมไปต่อ</button>
-      <p id="ready-count" role="status"></p>
+        <span class="ready-indicator" aria-hidden="true">
+          <span class="ready-check"></span><span id="ready-count"></span>
+        </span>
+        <span id="ready-status" class="sr-only" role="status"></span>
+        <button id="ready" aria-pressed="false">พร้อมไปต่อ</button>
       </div>
     </section>
     <section id="modes" hidden>
@@ -69,6 +135,40 @@
       <details><summary>โหมดที่ยังล็อก</summary><ul class="mode-list" id="locked-modes"></ul></details>
     </section>
     <p id="notice" role="status" aria-live="polite" hidden></p>
+    <dialog id="host-name-dialog" aria-labelledby="host-name-title">
+      <div class="guide-heading">
+        <h2 id="host-name-title">สร้างห้อง</h2>
+        <button id="close-host-name" type="button" aria-label="ปิดหน้าตั้งชื่อ">×</button>
+      </div>
+      <form id="host-name-form">
+        <label for="host-nickname">ชื่อเล่นของคุณ</label>
+        <input id="host-nickname" name="nickname" maxlength="40" placeholder="พิมพ์ชื่อเล่น" autocomplete="nickname" required autofocus>
+        <p id="host-name-error" role="status" hidden></p>
+        <button id="confirm-create" class="lobby-primary" type="submit">สร้างห้อง</button>
+      </form>
+    </dialog>
+    <dialog id="game-guide" aria-labelledby="guide-title">
+      <div class="guide-heading">
+        <h2 id="guide-title">วิธีเล่น</h2>
+        <form method="dialog"><button type="submit" aria-label="ปิดวิธีเล่น">×</button></form>
+      </div>
+      <ol class="guide-steps">
+        <li><i class="guide-write" aria-hidden="true"></i><div><strong>เขียนคำตอบ</strong><p>ทุกคนตอบคำถามเดียวกันบนมือถือ</p></div></li>
+        <li><i class="guide-open" aria-hidden="true"></i><div><strong>เปิดซอง</strong><p id="guide-open-text">อ่านซองที่ได้รับให้วงฟัง แล้วลองเดาว่าใครเขียน</p></div></li>
+        <li><i class="guide-ready" aria-hidden="true"></i><div><strong>คุยแล้วกดพร้อม</strong><p>พอพร้อมครบ เกมจะไปข้อถัดไป</p></div></li>
+      </ol>
+    </dialog>
   </main>
+  <template id="answer-envelope">
+    <li class="mail">
+      <button class="mail-envelope" type="button" aria-expanded="false">
+        <span class="mail-flap" aria-hidden="true"></span>
+        <span class="mail-pocket" aria-hidden="true"></span>
+        <span class="mail-seal" aria-hidden="true"></span>
+        <span class="mail-number" aria-hidden="true"></span>
+      </button>
+      <div class="mail-slot" hidden><p class="mail-paper"></p></div>
+    </li>
+  </template>
 </body>
 </html>

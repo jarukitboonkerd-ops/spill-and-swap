@@ -22,19 +22,24 @@ async function apiFixture(t, options) {
   };
 }
 
-test('five clients share anonymous results and only the host controls rounds', async (t) => {
+test('five clients receive one private swapped answer and only the host controls rounds', async (t) => {
   let now = 1000;
   const api = await apiFixture(t, {store: createRoomStore({now: () => now})});
-  const created = await api('/api/rooms');
+  assert.equal((await api('/api/rooms', { body: { name: ' ' } })).status, 400);
+  assert.equal((await api('/api/rooms', { body: '{' })).status, 400);
+  const created = await api('/api/rooms', { body: { name: '  เพียร  ' } });
   assert.equal(created.status, 201);
   const { code, token: host } = created.data;
   const room = '/api/rooms/' + code;
   const read = (token) => api(room, { method: 'GET', token });
   assert.equal((await read(host)).data.playerCount, 1);
+  assert.deepEqual((await read(host)).data.playerNames, ['เพียร']);
   assert.equal((await read()).status, 403);
   const tokens = [host];
+  assert.equal((await api(room + '/join', { body: { joinKey: '1'.repeat(32), name: '   ' } })).status, 400);
+  assert.equal((await api(room + '/join', { body: { joinKey: '1'.repeat(32), name: 'x'.repeat(21) } })).status, 400);
   for (const digit of ['1', '2', '3', '4']) {
-    const body = { joinKey: digit.repeat(32) };
+    const body = { joinKey: digit.repeat(32), ...(digit === '1' && { name: '  พลอย  ' }) };
     const joined = await api(room + '/join', { body });
     assert.equal(joined.status, 200);
     assert.deepEqual((await api(room + '/join', { body })).data, joined.data);
@@ -43,7 +48,19 @@ test('five clients share anonymous results and only the host controls rounds', a
   const guest = tokens[1];
   assert.equal((await api(room + '/start', { token: guest })).status, 403);
   assert.equal((await read(host)).data.phase, 'lobby');
-  const { roundId } = (await api(room + '/start', { token: host })).data;
+  const names = ['เพียร', 'พลอย', 'เพื่อน 2', 'เพื่อน 3', 'เพื่อน 4'];
+  assert.deepEqual((await read(host)).data.playerNames, names);
+  assert.deepEqual((await read(guest)).data.playerNames, names);
+  assert.equal((await api(room + '/start', { token: host })).status, 409);
+  const lobbyReady = (token, isReady) => api(room + '/lobby-ready', { token, body: { isReady } });
+  assert.equal((await lobbyReady(guest, 'true')).status, 400);
+  for (const token of tokens.slice(0, -1)) {
+    assert.equal((await lobbyReady(token, true)).data.phase, 'lobby');
+  }
+  assert.deepEqual((await read(guest)).data.lobbyReady, [true, true, true, true, false]);
+  const { roundId, phase } = (await lobbyReady(tokens.at(-1), true)).data;
+  assert.equal(phase, 'answering');
+  assert.equal('playerNames' in (await read(guest)).data, false);
   now += 3000;
   assert.equal((await read(host)).data.playerCount, 5);
   assert.equal((await api(room + '/join', { body: { joinKey: '1'.repeat(32) } })).data.token, guest);
@@ -60,14 +77,19 @@ test('five clients share anonymous results and only the host controls rounds', a
   }
 
   const stateKeys = ['answerStartsAt', 'answers', 'deadline', 'hasSubmitted', 'isHost', 'isReady', 'mode', 'modes', 'phase', 'playerCount',
-    'question', 'questionCount', 'questionNumber', 'readyCount', 'roundId', 'serverNow', 'submittedCount', 'unlockedModes'];
+    'question', 'questionCount', 'questionNumber', 'readyCount', 'roundId', 'serverNow', 'submittedCount', 'swapRound', 'unlockedModes'];
   const results = await Promise.all(tokens.map(read));
   for (const result of results) {
     assert.equal(result.headers.get('cache-control'), 'no-store');
     assert.deepEqual(Object.keys(result.data).sort(), stateKeys);
     assert.equal(result.data.phase, 'revealed');
-    assert.deepEqual(result.data.answers, results[0].data.answers);
-    assert.deepEqual([...result.data.answers].sort(), tokens.map((_, i) => `คำตอบ ${i}`));
+    assert.equal(result.data.swapRound, true);
+    assert.equal(result.data.answers.length, 1);
+  }
+  assert.deepEqual(results.flatMap(({ data }) => data.answers).sort(), tokens.map((_, i) => `คำตอบ ${i}`));
+  for (const [i, result] of results.entries()) {
+    assert.notEqual(result.data.answers[0], `คำตอบ ${i}`);
+    assert.deepEqual((await read(tokens[i])).data.answers, result.data.answers);
   }
 
   const ready = (token, isReady) => api(room + '/ready', { token, body: { roundId, isReady } });

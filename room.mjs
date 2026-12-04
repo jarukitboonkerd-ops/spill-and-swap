@@ -1,6 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
 
-import { decks, modes } from './questions.mjs';
+import { decks, legacyBasicQuestions, modes } from './questions.mjs';
 
 export const newRoomCode = () => randomBytes(8).toString('hex');
 const ROUND_MS = 60_000;
@@ -14,6 +14,23 @@ export class RoomError extends Error {
 
 function answerStart(room) {
   return room.deadline === null ? null : room.answerStartsAt ?? room.deadline - ROUND_MS;
+}
+
+function questionsFor(room) {
+  return room.mode === 'basic' ? room.basicQuestions ?? legacyBasicQuestions : decks[room.mode];
+}
+
+function isSwapRound(room) {
+  return room.swapStarter === true && room.mode === 'basic';
+}
+
+function playerNickname(name) {
+  if (name === undefined) return undefined;
+  const nickname = typeof name === 'string' ? name.trim() : '';
+  if (!nickname || [...nickname].length > 20 || /\p{Cc}/u.test(nickname)) {
+    throw new RoomError(400, 'กรอกชื่อเล่นความยาว 1–20 ตัวอักษร');
+  }
+  return nickname;
 }
 
 function shuffleAnswers(answers) {
@@ -43,7 +60,20 @@ export function createRoomStore({ now = Date.now, shuffle = shuffleAnswers, room
   function advance(room, time) {
     if (room.phase !== 'answering') return;
     if (time < room.deadline && room.submissions.size < room.players.size) return;
-    room.answers = shuffle([...room.submissions.values()]);
+    if (isSwapRound(room)) {
+      // Deal around a shuffled circle so no answer returns to its writer.
+      const players = shuffle([...room.players]);
+      room.swappedAnswers = new Map();
+      if (players.length > 1) {
+        players.forEach((author, index) => {
+          if (room.submissions.has(author)) {
+            room.swappedAnswers.set(players[(index + 1) % players.length], room.submissions.get(author));
+          }
+        });
+      }
+    } else {
+      room.answers = shuffle([...room.submissions.values()]);
+    }
     room.phase = 'revealed';
   }
 
@@ -51,6 +81,7 @@ export function createRoomStore({ now = Date.now, shuffle = shuffleAnswers, room
     room.deadline = null;
     room.answerStartsAt = null;
     room.answers = null;
+    room.swappedAnswers = null;
     room.submissions.clear();
     room.readyPlayers.clear();
   }
@@ -71,41 +102,63 @@ export function createRoomStore({ now = Date.now, shuffle = shuffleAnswers, room
     const room = member(code, token);
     const serverNow = now();
     advance(room, serverNow);
+    const questions = questionsFor(room);
+    const swapRound = isSwapRound(room);
+    const swappedAnswer = room.swappedAnswers?.get(token);
     return {
       phase: room.phase,
       isHost: room.host === token,
       playerCount: room.players.size,
+      ...(room.phase === 'lobby' && {
+        playerNames: [...room.players].map((player, index) =>
+          room.playerNames?.get(player) ?? (player === room.host ? 'โฮสต์' : 'เพื่อน ' + index)),
+        ...(room.requireLobbyReady && {
+          lobbyReady: [...room.players].map(player => room.readyPlayers.has(player)),
+        }),
+      }),
       submittedCount: room.submissions.size,
       hasSubmitted: room.submissions.has(token),
       roundId: room.roundId,
       deadline: room.deadline,
       answerStartsAt: answerStart(room),
       serverNow,
-      question: decks[room.mode][room.questionIndex],
+      question: questions[room.questionIndex],
       mode: room.mode,
-      modes: room.phase === 'modes' ? modes.map((mode) => ({
-        ...mode, example: decks[mode.id]?.[0],
-      })) : modes,
+      modes: modes.map(mode => ({
+        ...mode,
+        ...(room.swapStarter && mode.id === 'basic' && { label: 'คุณรู้จักเพื่อนในวงดีแค่ไหน' }),
+        ...(room.phase === 'modes' && {
+          example: (mode.id === 'basic' ? room.basicQuestions ?? legacyBasicQuestions : decks[mode.id])?.[0],
+        }),
+      })),
       unlockedModes: unlockedModes(room),
       questionNumber: room.questionIndex + 1,
-      questionCount: decks[room.mode].length,
+      questionCount: questions.length,
       readyCount: room.readyPlayers.size,
       isReady: room.readyPlayers.has(token),
-      answers: room.answers && [...room.answers],
+      ...(swapRound && { swapRound }),
+      answers: swapRound
+        ? room.phase === 'revealed' ? (swappedAnswer === undefined ? [] : [swappedAnswer]) : null
+        : room.answers && [...room.answers],
     };
   }
 
   return {
-    createRoom(code = newRoomCode()) {
+    createRoom(code = newRoomCode(), name) {
       if (rooms.has(code)) throw new RoomError(409, 'รหัสห้องนี้ถูกใช้แล้ว');
+      const nickname = playerNickname(name);
       const token = randomBytes(24).toString('hex');
       rooms.set(code, {
         host: token,
         players: new Set([token]),
+        playerNames: new Map(nickname ? [[token, nickname]] : []),
         joinKeys: new Map(),
         phase: 'lobby',
+        requireLobbyReady: true,
         roundId: 0,
         mode: 'basic',
+        basicQuestions: [...decks.basic],
+        swapStarter: true,
         questionIndex: 0,
         basicComplete: false,
         readyPlayers: new Set(),
@@ -116,7 +169,7 @@ export function createRoomStore({ now = Date.now, shuffle = shuffleAnswers, room
       return { code, token };
     },
 
-    join(code, joinKey) {
+    join(code, joinKey, name) {
       const room = find(code);
       if (typeof joinKey !== 'string' || !/^[0-9a-f]{32}$/.test(joinKey)) {
         throw new RoomError(400, 'ข้อมูลเข้าห้องไม่ถูกต้อง');
@@ -126,8 +179,13 @@ export function createRoomStore({ now = Date.now, shuffle = shuffleAnswers, room
       if (room.phase !== 'lobby' && room.phase !== 'modes') {
         throw new RoomError(409, 'กำลังเล่นอยู่ ลองเข้าร่วมอีกครั้งเมื่อถึงหน้าเลือกโหมด');
       }
+      const nickname = playerNickname(name);
       const token = randomBytes(24).toString('hex');
       room.players.add(token);
+      if (nickname) {
+        room.playerNames ??= new Map();
+        room.playerNames.set(token, nickname);
+      }
       room.joinKeys.set(joinKey, token);
       return { code, token };
     },
@@ -135,7 +193,24 @@ export function createRoomStore({ now = Date.now, shuffle = shuffleAnswers, room
     start(code, token) {
       const room = member(code, token, true);
       if (room.phase !== 'lobby') throw new RoomError(409, 'รอบนี้เริ่มไปแล้ว');
+      if (room.requireLobbyReady) throw new RoomError(409, 'เกมจะเริ่มเมื่อทุกคนในห้องกดพร้อม');
       beginQuestion(room);
+      return read(code, token);
+    },
+
+    setLobbyReady(code, token, isReady) {
+      const room = member(code, token);
+      if (!room.requireLobbyReady || room.phase !== 'lobby') {
+        if (room.requireLobbyReady && room.phase === 'answering' && room.roundId === 1 && isReady) {
+          return read(code, token);
+        }
+        throw new RoomError(409, 'ตอนนี้เปลี่ยนความพร้อมในห้องรอไม่ได้');
+      }
+      if (isReady) room.readyPlayers.add(token);
+      else room.readyPlayers.delete(token);
+      if (room.players.size >= 2 && room.readyPlayers.size === room.players.size) {
+        beginQuestion(room);
+      }
       return read(code, token);
     },
 
@@ -165,7 +240,7 @@ export function createRoomStore({ now = Date.now, shuffle = shuffleAnswers, room
       else room.readyPlayers.delete(token);
 
       if (room.readyPlayers.size === room.players.size) {
-        if (room.questionIndex + 1 < decks[room.mode].length) {
+        if (room.questionIndex + 1 < questionsFor(room).length) {
           room.questionIndex += 1;
           beginQuestion(room);
         } else {

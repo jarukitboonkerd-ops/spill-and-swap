@@ -13,15 +13,15 @@ function errorResponse(error) {
   return json({ error: 'เซิร์ฟเวอร์ทำงานผิดพลาด' }, 500);
 }
 
-async function readBody(request) {
-  if (!request.body) return parseBody('');
+async function readBody(request, { allowEmpty = false } = {}) {
+  if (!request.body) return allowEmpty ? {} : parseBody('');
   const reader = request.body.getReader();
   const decoder = new TextDecoder();
   let size = 0;
   let text = '';
   while (true) {
     const { done, value } = await reader.read();
-    if (done) return parseBody(text + decoder.decode());
+    if (done) return allowEmpty && size === 0 ? {} : parseBody(text + decoder.decode());
     size += value.byteLength;
     if (size > maxBodyBytes) {
       await reader.cancel();
@@ -48,7 +48,8 @@ export class GameRoom extends DurableObject {
       const create = path.match(/^\/create\/([0-9a-f]{16})$/);
       if (create && request.method === 'POST') {
         const code = create[1];
-        const data = this.store.createRoom(code);
+        const { name } = await readBody(request, { allowEmpty: true });
+        const data = this.store.createRoom(code, name);
         await Promise.all([
           this.save(code),
           this.ctx.storage.setAlarm(Date.now() + ROOM_LIFETIME_MS),
@@ -86,8 +87,12 @@ export default {
     try {
       const url = new URL(request.url);
       if (url.pathname === '/api/rooms' && request.method === 'POST') {
+        const { name } = await readBody(request, { allowEmpty: true });
         const code = newRoomCode();
-        return await env.ROOMS.getByName(code).fetch(new URL('/create/' + code, url), { method: 'POST' });
+        return await env.ROOMS.getByName(code).fetch(new URL('/create/' + code, url), {
+          method: 'POST',
+          body: JSON.stringify({ name }),
+        });
       }
       const route = url.pathname.match(roomRoute);
       if (route) return await env.ROOMS.getByName(route[1]).fetch(request);
